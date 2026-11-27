@@ -310,7 +310,7 @@ global.__HUGO_AURA_UI_FUNCTIONS__.config = {
   },
 
   handleSaveConfig: async () => {
-    const result = global.__HUGO_AURA_CONFIG_MGR__.writeConfig(
+    const result = await global.__HUGO_AURA_CONFIG_MGR__.writeConfig(
       global.__HUGO_AURA_CONFIG__
     );
 
@@ -347,7 +347,8 @@ global.__HUGO_AURA_UI_FUNCTIONS__.config = {
         "acp-config-status-notify-success acsn-success-hidden acsn-success-fully-hidden";
       return true;
     } else {
-      // TODO: Error handling
+      console.error("[HugoAura / Config] Failed to save configuration.");
+      return false;
     }
   },
 

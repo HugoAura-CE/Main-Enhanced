@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const crypto = require("node:crypto");
+const os = require("node:os");
 const childProcess = require("node:child_process");
 
 const source = fs.readFileSync(
@@ -37,6 +38,7 @@ function harness(values = {}, child = childProcess, platform = process.platform)
       return require(name);
     },
   };
+  context.global = context;
   vm.runInNewContext(source, context, { filename: "configManager.js" });
   const manager = Object.create(context.module.exports.prototype);
   manager.priv_getMacAddr = () => "AABBCCDDEEFF";
@@ -163,6 +165,10 @@ test("重复 retrieve 命中口令缓存, 不再拉起 DPAPI 子进程", windows
     execFileCalls += 1;
     return childProcess.execFile(file, args, options, callback);
   };
+  wrapped.execFileSync = (...args) => {
+    execFileCalls += 1;
+    return childProcess.execFileSync(...args);
+  };
 
   // 实例 A: 保存凭据 (1 次 DPAPI protect), save 直接写入口令缓存
   const a = harness({}, wrapped);
@@ -236,6 +242,103 @@ test("加密配置读取命中解密缓存, 文件变化后失效", async () => 
   assert.equal(decryptCalls, 2, "文件变化后必须重新解密");
 
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("a concurrent encrypted config replacement cannot cache old content under the new stamp", () => {
+  const { manager } = harness({});
+  manager.useEncConfig = true;
+  let stamp = "old";
+  let reads = 0;
+  let credentialReads = 0;
+  manager.getEncConfigStamp = () => stamp;
+  manager.retrieveEncPassword = () => {
+    credentialReads++;
+    return { success: true, data: "unit-test-pw" };
+  };
+  manager.decryptConfig = () => {
+    const version = ++reads;
+    stamp = "new";
+    return { success: true, data: { version } };
+  };
+  assert.equal(manager.readConfig().version, 1);
+  assert.equal(manager.readConfig().version, 2);
+  assert.equal(manager.readConfig().version, 2);
+  assert.equal(credentialReads, 2);
+});
+
+test("failed encrypted saves report failure without writing plaintext", async () => {
+  const { manager } = harness({});
+  manager.useEncConfig = true;
+  manager.writePlainConfigSync = () => assert.fail("must not fall back to plaintext");
+  manager.retrieveEncPasswordAsync = async () => ({ success: false });
+  assert.equal(await manager.writeConfig({}), false);
+  manager.retrieveEncPasswordAsync = async () => ({ success: true, data: "pw" });
+  manager.encryptConfig = () => false;
+  assert.equal(await manager.writeConfig({}), false);
+});
+
+test("读取凭据失败不会将加密配置切到明文模式", async () => {
+  const { manager } = harness();
+  manager.useEncConfig = true;
+  manager.getEncConfigStamp = () => "ciphertext";
+  manager.retrieveEncPassword = () => ({ success: false });
+  manager.retrieveEncPasswordAsync = async () => ({ success: false });
+  manager.getDefaultConfig = () => ({ fallback: true });
+  manager.writePlainConfigSync = () => assert.fail("must not fall back to plaintext");
+  assert.equal(manager.readConfig().fallback, true);
+  assert.equal(manager.isConfigReadFailed, true);
+  assert.equal(manager.useEncConfig, true);
+  assert.equal(await manager.writeConfig({}), false);
+});
+
+function tempConfig(t, manager) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "aura-encryption-test-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  manager.configPath = path.join(root, "config.json");
+  manager.encConfigPath = path.join(root, "enc.dat");
+  return root;
+}
+
+test("DPAPI 存储失败保留原明文，不发布密文", windowsOnly, async (t) => {
+  const { manager, state } = harness();
+  tempConfig(t, manager);
+  state.failWrite = true;
+  fs.writeFileSync(manager.configPath, "original");
+  assert.equal(await manager.enableConfigEncryption({}), false);
+  assert.equal(fs.readFileSync(manager.configPath, "utf8"), "original");
+  assert.equal(fs.existsSync(manager.encConfigPath), false);
+});
+
+test("关闭加密时写入失败，原密文和凭据保持不变", async (t) => {
+  const { manager } = harness();
+  tempConfig(t, manager);
+  manager.useEncConfig = true;
+  fs.writeFileSync(manager.encConfigPath, "original ciphertext");
+  let credentialCleared = false;
+  manager.clearEncPasswdRegKey = async () => { credentialCleared = true; };
+  manager.writePlainConfigSync = () => { throw new Error("simulated write failure"); };
+  assert.equal((await manager.switchToDecConfig({})).success, false);
+  assert.equal(manager.useEncConfig, true);
+  assert.equal(credentialCleared, false);
+  assert.equal(fs.readFileSync(manager.encConfigPath, "utf8"), "original ciphertext");
+});
+
+test("真实 Windows DPAPI：换访问密码后新实例仍能读取密文", windowsOnly, async (t) => {
+  const { manager, state } = harness();
+  tempConfig(t, manager);
+  const initial = { auraSettings: { encryptConfig: true, settingsPasswordWithSalt: "old-hash" } };
+  assert.equal(await manager.enableConfigEncryption(initial), true);
+  const originalCredential = state.values.LMAK_Value;
+  const updated = { auraSettings: { ...initial.auraSettings, settingsPasswordWithSalt: "new-hash" } };
+  assert.equal(await manager.writeConfig(updated), true);
+  assert.equal(state.values.LMAK_Value, originalCredential);
+  assert.equal(fs.existsSync(manager.configPath), false);
+
+  const { manager: reopened } = harness(state.values);
+  reopened.configPath = manager.configPath;
+  reopened.encConfigPath = manager.encConfigPath;
+  reopened.useEncConfig = true;
+  assert.equal(JSON.stringify(reopened.readConfig()), JSON.stringify(updated));
 });
 
 test("legacy 路径: save 后 retrieve 一致 (save 使口令缓存失效重取)", async () => {

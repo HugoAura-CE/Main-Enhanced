@@ -4,6 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const { dialog } = require("electron");
+const { normalizeImportedConfig } = require("../../shared/importConfig");
 
 const __SCOPE = "main";
 
@@ -127,13 +128,11 @@ const applyConfigIpcHandler = (ipcMain) => {
 
   ipcMain.handle(
     `${methodBase}.dispatchConfigFromRenderer`,
-    (_event, /** @type {{data: string, writeConfig?: boolean}} */ arg) => {
+    async (_event, /** @type {{data: string, writeConfig?: boolean}} */ arg) => {
       const parsedData = JSON.parse(arg.data);
 
-      global.__HUGO_AURA_CONFIG__ = parsedData;
-
       if (arg.writeConfig) {
-        const result = configManager.writeConfig(parsedData);
+        const result = await configManager.writeConfig(parsedData);
         if (!result) {
           return {
             success: false,
@@ -141,6 +140,7 @@ const applyConfigIpcHandler = (ipcMain) => {
         }
       }
 
+      global.__HUGO_AURA_CONFIG__ = parsedData;
       return {
         success: true,
       };
@@ -215,8 +215,12 @@ const applyConfigIpcHandler = (ipcMain) => {
       if (open.canceled || !open.filePaths.length) {
         return { success: false, error: "CANCELED" };
       }
-      const raw = fs.readFileSync(open.filePaths[0], "utf8");
-      if (!raw || raw.length > EXPORT_MAX_BYTES) {
+      const file = open.filePaths[0];
+      if ((await fs.promises.stat(file)).size > EXPORT_MAX_BYTES) {
+        return { success: false, error: "FILE_TOO_LARGE" };
+      }
+      const raw = await fs.promises.readFile(file, "utf8");
+      if (Buffer.byteLength(raw, "utf8") > EXPORT_MAX_BYTES) {
         return { success: false, error: "FILE_TOO_LARGE" };
       }
       let payload;
@@ -229,10 +233,11 @@ const applyConfigIpcHandler = (ipcMain) => {
         !payload ||
         payload.kind !== EXPORT_KIND ||
         !payload.config ||
-        typeof payload.config !== "object"
+        (payload.version !== undefined && payload.version !== 1)
       ) {
         return { success: false, error: "NOT_A_CONFIG_EXPORT" };
       }
+      payload.config = normalizeImportedConfig(payload.config);
       return {
         success: true,
         data: {

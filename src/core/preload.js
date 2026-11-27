@@ -46,6 +46,16 @@ const __AURA_VERSION__ = "v0.3.3";
     `[HugoAura / Preload] Preparing... (v${__AURA_VERSION__}, code: ${__dirname})`
   );
 
+  const notifyConfigUpdate = (path, value) => {
+    const event = new CustomEvent("onHugoAuraConfigUpdate", {
+      detail: { path, value },
+    });
+    document.dispatchEvent(event);
+    for (const entry of Array.from(document.getElementsByClassName("aura-settings-entry"))) {
+      entry.dispatchEvent(event);
+    }
+  };
+
   /**
    *
    * @param {any} baseObj
@@ -62,22 +72,7 @@ const __AURA_VERSION__ = "v0.3.3";
       },
       set(target, prop, value) {
         target[prop] = value;
-        const configUpdateEvent = new CustomEvent("onHugoAuraConfigUpdate", {
-          detail: {
-            path: [...path, prop],
-            value,
-          },
-        });
-        document.dispatchEvent(configUpdateEvent);
-
-        const settingsEntries = document.getElementsByClassName(
-          "aura-settings-entry"
-        );
-        if (settingsEntries.length > 0) {
-          Array.from(settingsEntries).forEach((entry) => {
-            entry.dispatchEvent(configUpdateEvent);
-          });
-        }
+        notifyConfigUpdate([...path, prop], value);
         // 敏感值脱敏: settingsPassword* (密码哈希/验证串) 是配置加密密钥的
         // 派生源, 明文打进控制台会让配置加密对能开 DevTools 的人失去意义
         const changedPath = [...path, prop].join(".");
@@ -137,6 +132,20 @@ const __AURA_VERSION__ = "v0.3.3";
   // >>> Init Config <<< //
   const initialConfig = getConfig();
   window.__HUGO_AURA_CONFIG__ = createConfigProxy(initialConfig);
+  configManager.publishPasswordSettings = (changes) => {
+    Object.assign(initialConfig.auraSettings, changes);
+    for (const [key, value] of Object.entries(changes)) {
+      notifyConfigUpdate(["auraSettings", key], value);
+    }
+  };
+  // Commit a validated import without triggering a save per proxy assignment.
+  configManager.applyImportedConfig = async (config) => {
+    config.auraSettings.encryptConfig = configManager.useEncConfig;
+    if (!(await configManager.writeConfig(config))) return false;
+    for (const key of Object.keys(initialConfig)) delete initialConfig[key];
+    Object.assign(initialConfig, config);
+    return true;
+  };
 
   // >>> Init Renderer Hooks <<< //
   window.__HUGO_AURA_HOOK__ = {};

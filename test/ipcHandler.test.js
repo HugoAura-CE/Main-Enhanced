@@ -21,7 +21,6 @@ const IPC_MODULE_STUBS = [
   "auditIpcHandler",
   "auraUpdateIpcHandler",
   "pluginIpcHandler",
-  "screensaverIpcHandler",
 ];
 
 /**

@@ -110,9 +110,12 @@ const launcher = ({ central, windowName, config }) => {
   /** @type {Electron} */
   const electron = central(1);
   const app = electron.app;
+  const { flushAll, installAuditShutdownHook } = require("../aura/mainProcess/hooks/auditWriter");
+  installAuditShutdownHook(app);
   if (!global.__HUGO_AURA__.central) global.__HUGO_AURA__.central = central;
 
-  global.reloadApp = () => {
+  global.reloadApp = async () => {
+    await flushAll();
     app.relaunch({ args: process.argv.slice(1).concat(["--inspect 5858"]) });
     app.exit(0);
   };

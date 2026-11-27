@@ -97,6 +97,7 @@ const installStubs = () => {
   };
   // 与渲染层一致: 直接读取真实 default.json
   global.__HUGO_AURA_CONFIG_MGR__ = {
+    writeConfig: async () => true,
     getDefaultConfig: () => JSON.parse(fs.readFileSync(REAL_DEFAULT_JSON, "utf8")),
   };
 };
@@ -179,7 +180,10 @@ test("默认配置读取失败时, 开关不应抛错静默失效", async () => 
   installStubs();
   try {
     // 模拟 getDefaultConfig 读不到 default.json 的环境
-    global.__HUGO_AURA_CONFIG_MGR__ = { getDefaultConfig: () => ({ rewrite: {} }) };
+    global.__HUGO_AURA_CONFIG_MGR__ = {
+      getDefaultConfig: () => ({ rewrite: {} }),
+      writeConfig: async () => true,
+    };
 
     const switchEntry = getEntry("enableAuraSettingsPasswd");
 

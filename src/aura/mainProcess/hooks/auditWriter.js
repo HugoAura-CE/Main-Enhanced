@@ -24,6 +24,9 @@
 const fs = require("fs");
 const fsp = fs.promises;
 const path = require("path");
+const { performance } = require("perf_hooks");
+const { withAuditFileLock, unlink } = require("./auditFileLock");
+const auditClock = () => performance.timeOrigin + performance.now();
 
 const MAX_SIZE = 5 * 1024 * 1024; // 5 MB
 const FLUSH_DELAY_MS = 400;
@@ -32,10 +35,26 @@ const CLEANUP_INTERVAL_MS = 3600 * 1000;
 // fileName -> 上次清理时间
 const lastCleanupAt = {};
 
-/** fileName -> { records: string[], retentionDays: number } */
+/** fileName -> { records: { line: string, queuedAt: number }[], retentionDays: number } */
 const pendingQueues = {};
 /** fileName -> flush 定时器 */
 const flushTimers = {};
+const fileChains = new Map();
+const appShutdownHooks = new WeakSet();
+
+const runFileOperation = (fileName, operation) => {
+  const auraDir = global.__HUGO_AURA__?.auraDir;
+  const filePath = auraDir && path.join(auraDir, "logs", fileName);
+  if (!filePath) return Promise.reject(new Error("LOG_DIR_UNAVAILABLE"));
+  const run = (fileChains.get(filePath) || Promise.resolve()).catch(() => {}).then(async () => {
+    await fsp.mkdir(path.dirname(filePath), { recursive: true });
+    return withAuditFileLock(filePath, () => operation(filePath));
+  });
+  fileChains.set(filePath, run);
+  const done = () => { if (fileChains.get(filePath) === run) fileChains.delete(filePath); };
+  run.then(done, done);
+  return run;
+};
 
 /**
  * 解析 <auraDir>/logs/<fileName> 的绝对路径 (目录不存在时创建)
@@ -63,20 +82,12 @@ const resolveFilePath = (fileName) => {
 const rotateIfNeeded = async (fileName, filePath) => {
   try {
     // 文件尚不存在 (首次写入) 不等于轮转失败, 不能打成轮转错误日志
-    if (!fs.existsSync(filePath)) return;
-    if (fs.statSync(filePath).size <= MAX_SIZE) return;
+    if ((await fsp.stat(filePath)).size <= MAX_SIZE) return;
     const oldFile = filePath + ".old";
-    // 多个窗口进程可能同时越过上限而一起轮转: 任一环节的目标被别的进程
-    // 动过 (ENOENT) 都只跳过本次轮转 —— 下次写入会重试, 不能打成错误日志
-    try {
-      if (fs.existsSync(oldFile)) fs.unlinkSync(oldFile);
-      fs.renameSync(filePath, oldFile);
-    } catch (err) {
-      if (err && err.code === "ENOENT") return;
-      throw err;
-    }
+    await fsp.rename(filePath, oldFile);
     console.log(`[HugoAura / Audit] ${fileName} rotated.`);
   } catch (err) {
+    if (err.code === "ENOENT") return;
     console.error(`[HugoAura / Audit] Rotate error (${fileName}):`, err);
   }
 };
@@ -93,13 +104,12 @@ const rotateIfNeeded = async (fileName, filePath) => {
  */
 const writeAudit = (fileName, record, options = {}) => {
   try {
-    const filePath = resolveFilePath(fileName);
-    if (!filePath) return false;
+    if (!global.__HUGO_AURA__?.auraDir) return false;
     if (!pendingQueues[fileName]) {
       pendingQueues[fileName] = { records: [], retentionDays: 0 };
     }
     const queue = pendingQueues[fileName];
-    queue.records.push(JSON.stringify(record));
+    queue.records.push({ line: JSON.stringify(record), queuedAt: auditClock() });
     const days = Number(options && options.retentionDays);
     if (Number.isFinite(days) && days > queue.retentionDays) {
       queue.retentionDays = days;
@@ -122,7 +132,11 @@ const writeAudit = (fileName, record, options = {}) => {
  */
 const flushAudit = async (fileName) => {
   const queue = pendingQueues[fileName];
-  if (!queue) return;
+  if (!queue) {
+    const auraDir = global.__HUGO_AURA__?.auraDir;
+    if (auraDir) await fileChains.get(path.join(auraDir, "logs", fileName))?.catch(() => {});
+    return;
+  }
   delete pendingQueues[fileName];
   if (flushTimers[fileName]) {
     clearTimeout(flushTimers[fileName]);
@@ -131,15 +145,14 @@ const flushAudit = async (fileName) => {
   if (!queue.records.length) return;
 
   try {
-    const filePath = resolveFilePath(fileName);
-    if (!filePath) return;
-    await rotateIfNeeded(fileName, filePath);
-    const joined = queue.records.join("\n") + "\n";
-    await fsp.appendFile(filePath, joined, "utf8");
-    // 写完再清理: 刚写入的这些时间最新, 不会被自己删掉
-    if (queue.retentionDays) {
-      await cleanupExpired(fileName, queue.retentionDays);
-    }
+    await runFileOperation(fileName, async (filePath) => {
+      const clearedAt = Number(await readText(filePath + ".cleared"));
+      const lines = queue.records.filter(({ queuedAt }) => queuedAt > clearedAt).map(({ line }) => line);
+      if (!lines.length) return;
+      await rotateIfNeeded(fileName, filePath);
+      await fsp.appendFile(filePath, lines.join("\n") + "\n", "utf8");
+      if (queue.retentionDays) await cleanupLocked(filePath, queue.retentionDays, Date.now());
+    });
   } catch (err) {
     console.error(`[HugoAura / Audit] Flush error (${fileName}):`, err);
   }
@@ -147,9 +160,37 @@ const flushAudit = async (fileName) => {
 
 /** 立即刷出所有排队中的审计文件 (测试与退出前调用) */
 const flushAll = async () => {
-  for (const fileName of Object.keys(pendingQueues)) {
-    await flushAudit(fileName);
+  while (Object.keys(pendingQueues).length || fileChains.size) {
+    await Promise.all([
+      ...Object.keys(pendingQueues).map(flushAudit),
+      ...Array.from(fileChains.values(), (run) => run.catch(() => {})),
+    ]);
   }
+};
+
+// Keep normal Node exit alive while flushing. Electron's explicit exits await
+// flushAll directly; normal Electron quits are gated once by will-quit.
+process.on("beforeExit", () => {
+  if (Object.keys(pendingQueues).length) void flushAll();
+});
+
+const installAuditShutdownHook = (app) => {
+  if (!app?.on || appShutdownHooks.has(app)) return;
+  appShutdownHooks.add(app);
+  let quitting = false;
+  let flushed = false;
+  app.on("will-quit", (event) => {
+    if (flushed || (!Object.keys(pendingQueues).length && !fileChains.size)) return;
+    event.preventDefault();
+    if (quitting) return;
+    quitting = true;
+    void flushAll().finally(() => {
+      flushed = true;
+      app.quit();
+      flushed = false;
+      quitting = false;
+    });
+  });
 };
 
 /**
@@ -183,58 +224,53 @@ const filterExpired = (content, cutoffTs) => {
   return { kept, removed };
 };
 
-/**
- * 按保留天数清理指定审计文件 (节流 1 小时, 多进程/多 hook 调用安全)。
- * 异步读写: 最多 5MB 的整文件重写不再阻塞主进程事件循环。
- *
- * @param {string} fileName
- * @param {number} retentionDays
- * @param {number} [now] 便于单测注入
- * @returns {Promise<number>} 删除的条目数
- */
+const readText = async (filePath) => {
+  try { return await fsp.readFile(filePath, "utf8"); } catch (error) {
+    if (error.code === "ENOENT") return "";
+    throw error;
+  }
+};
+
+const replaceText = async (filePath, content) => {
+  // All callers hold the same cross-process lock, including those using .tmp.
+  const tmp = filePath + ".tmp";
+  try {
+    await fsp.writeFile(tmp, content, "utf8");
+    await fsp.rename(tmp, filePath);
+  } finally {
+    await unlink(tmp);
+  }
+};
+
+const cleanupLocked = async (filePath, days, now) => {
+  if (now - (lastCleanupAt[filePath] || 0) < CLEANUP_INTERVAL_MS) return 0;
+  const content = await readText(filePath);
+  const { kept, removed } = filterExpired(content, now - days * 24 * 3600 * 1000);
+  if (removed) await replaceText(filePath, kept.length ? kept.join("\n") + "\n" : "");
+  lastCleanupAt[filePath] = now;
+  return removed;
+};
+
+/** 按保留天数清理，和追加、轮转、清空共用文件锁。 */
 const cleanupExpired = async (fileName, retentionDays, now = Date.now()) => {
   try {
     const days = Number(retentionDays);
     if (!Number.isFinite(days) || days <= 0) return 0;
-    if (now - (lastCleanupAt[fileName] || 0) < CLEANUP_INTERVAL_MS) return 0;
-    lastCleanupAt[fileName] = now;
-
-    const content = await readAuditAsync(fileName);
-    if (!content) return 0;
-    const { kept, removed } = filterExpired(
-      content,
-      now - days * 24 * 3600 * 1000
-    );
-    if (removed > 0) {
-      await rewriteAudit(fileName, kept.length ? kept.join("\n") + "\n" : "");
-      console.log(
-        `[HugoAura / Audit] ${fileName}: cleaned ${removed} expired entries (>${days}d).`
-      );
-    }
-    return removed;
+    return await runFileOperation(fileName, (filePath) => cleanupLocked(filePath, days, now));
   } catch (err) {
     console.error(`[HugoAura / Audit] Cleanup error (${fileName}):`, err);
     return 0;
   }
 };
 
-/**
- * 重写整个审计文件 (供按保留天数清理使用; 异步)
- * @param {string} fileName
- * @param {string} content
- * @returns {Promise<boolean>}
- */
-const rewriteAudit = async (fileName, content) => {
-  try {
-    const filePath = resolveFilePath(fileName);
-    if (!filePath) return false;
-    await fsp.writeFile(filePath, content, "utf8");
-    return true;
-  } catch (err) {
-    console.error(`[HugoAura / Audit] Rewrite error (${fileName}):`, err);
-    return false;
-  }
-};
+/** 清空当前日志和轮转日志，并使其他进程丢弃清空前排队的记录。 */
+const clearAudit = (fileName) => runFileOperation(fileName, async (filePath) => {
+  // The shared cutoff also discards pre-clear records still buffered in other processes.
+  const clearedAt = auditClock();
+  await replaceText(filePath, "");
+  await replaceText(filePath + ".cleared", String(clearedAt));
+  await unlink(filePath + ".old");
+});
 
 /**
  * 读取审计文件内容 (不存在时返回空串; 同步 —— 仅供导出/低频路径使用)
@@ -267,7 +303,8 @@ module.exports = {
   writeAudit,
   flushAudit,
   flushAll,
-  rewriteAudit,
+  clearAudit,
+  installAuditShutdownHook,
   readAudit,
   readAuditAsync,
   filterExpired,

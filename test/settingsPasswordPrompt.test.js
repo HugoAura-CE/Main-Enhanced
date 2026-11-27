@@ -63,6 +63,8 @@ const installStubs = () => {
   savedGlobals.window = global.window;
   savedGlobals.config = global.__HUGO_AURA_CONFIG__;
   savedGlobals.uiFunctions = global.__HUGO_AURA_UI_FUNCTIONS__;
+  savedGlobals.configMgr = global.__HUGO_AURA_CONFIG_MGR__;
+  global.__HUGO_AURA_CONFIG_MGR__ = { writeConfig: async () => true };
 
   global.document = {
     getElementsByClassName: (cls) => (els[cls] ? [els[cls]] : []),
@@ -97,6 +99,7 @@ const restoreGlobals = () => {
   global.window = savedGlobals.window;
   global.__HUGO_AURA_CONFIG__ = savedGlobals.config;
   global.__HUGO_AURA_UI_FUNCTIONS__ = savedGlobals.uiFunctions;
+  global.__HUGO_AURA_CONFIG_MGR__ = savedGlobals.configMgr;
 };
 
 const getPasswdEntry = () =>

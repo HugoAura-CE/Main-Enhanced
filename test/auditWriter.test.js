@@ -6,6 +6,8 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { spawn, execFileSync } = require("node:child_process");
+const { once, EventEmitter } = require("node:events");
 
 const auditWriter = require("../src/aura/mainProcess/hooks/auditWriter.js");
 
@@ -165,6 +167,77 @@ test("writeAudit: 首次写入 (文件不存在) 也能成功", async () => {
     const file = "write-c.log";
     assert.strictEqual(auditWriter.writeAudit(file, { ts: iso(0), n: 1 }), true);
     await auditWriter.flushAudit(file);
+    assert.strictEqual(readLines(dir, file).length, 1);
+  });
+});
+
+test("concurrent cleanup and appends retain all unexpired records", async () => {
+  await withTempAuraDir(async (dir) => {
+    const file = "concurrent.log";
+    writeLines(dir, file, [JSON.stringify({ ts: iso(-30 * DAY), n: "old" })]);
+    const cleanup = auditWriter.cleanupExpired(file, 7);
+    const writes = Array.from({ length: 20 }, (_, n) => {
+      auditWriter.writeAudit(file, { ts: iso(0), n });
+      return auditWriter.flushAudit(file);
+    });
+    await Promise.all([cleanup, ...writes]);
+    assert.deepStrictEqual(readLines(dir, file).map((line) => JSON.parse(line).n),
+      Array.from({ length: 20 }, (_, n) => n));
+  });
+});
+
+test("cross-process clear drops buffered old records; normal exit flushes new records", async () => {
+  await withTempAuraDir(async (dir) => {
+    const file = "clear.log";
+    const writer = require.resolve("../src/aura/mainProcess/hooks/auditWriter");
+    const child = spawn(process.execPath, ["-e", `
+      const writer = require(process.argv[1]);
+      global.__HUGO_AURA__ = { auraDir: process.argv[2] };
+      writer.writeAudit(process.argv[3], { n: 'before' });
+      process.send('ready');
+      process.once('message', () => {
+        writer.writeAudit(process.argv[3], { n: 'after' });
+        process.disconnect();
+      });
+    `, writer, dir, file], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
+    const closed = once(child, "close");
+    try {
+      await once(child, "message");
+      await auditWriter.clearAudit(file);
+      child.send("continue");
+      assert.strictEqual((await closed)[0], 0);
+      assert.deepStrictEqual(readLines(dir, file).map((line) => JSON.parse(line).n), ["after"]);
+    } finally {
+      if (child.exitCode === null) child.kill();
+      await closed;
+    }
+  });
+});
+
+test("Electron will-quit waits for queued audit writes", async () => {
+  await withTempAuraDir(async (dir) => {
+    const file = "quit.log";
+    const app = new EventEmitter();
+    app.quit = () => app.emit("done");
+    auditWriter.installAuditShutdownHook(app);
+    assert.ok(auditWriter.writeAudit(file, { n: 1 }));
+    const done = once(app, "done");
+    let prevented = false;
+    app.emit("will-quit", { preventDefault: () => { prevented = true; } });
+    assert.ok(prevented);
+    await done;
+    assert.strictEqual(readLines(dir, file).length, 1);
+  });
+});
+
+test("a dead process does not leave the audit file permanently locked", async () => {
+  await withTempAuraDir(async (dir) => {
+    const file = "dead.log";
+    const pid = execFileSync(process.execPath, ["-p", "process.pid"], { encoding: "utf8" }).trim();
+    writeLines(dir, file, []);
+    fs.writeFileSync(logPath(dir, file) + ".lock", `${pid}-0123456789abcdef`);
+    auditWriter.writeAudit(file, { n: 1 });
+    await auditWriter.flushAll();
     assert.strictEqual(readLines(dir, file).length, 1);
   });
 });

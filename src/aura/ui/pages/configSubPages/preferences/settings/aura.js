@@ -30,61 +30,48 @@ const loadPasswordHash = () => {
   throw new Error(`[HugoAura] 无法加载 passwordHash 模块; 已尝试: ${tried.join("; ")}`);
 };
 
-const functions = {
-  /**
-   *
-   * @param {"enc" | "update"} mode
-   * @param {SHA256EncryptedPassword | null} password
-   */
-  handleEnableConfigEncryption: async (mode, password) => {
-    let exiPassword = "";
-    if (!password) {
-      exiPassword =
-        global.__HUGO_AURA_CONFIG__.auraSettings.settingsPasswordWithSalt;
-    }
+let passwordSettingsQueue = Promise.resolve(true);
+const passwordSaveError = "保存访问密码设置失败，请重试";
 
-    switch (mode) {
-      case "enc":
-        ipcRenderer.invoke("$aura.config.setConfigEncSettings", {
-          target: true,
-        });
-        global.ipcRenderer.invoke("$aura.config.dispatchConfigFromRenderer", {
-          data: JSON.stringify(global.__HUGO_AURA_CONFIG__),
-        });
-        global.__HUGO_AURA_CONFIG_MGR__.encryptConfig(
-          global.__HUGO_AURA_CONFIG__,
-          password ? password : exiPassword
-        );
-        global.__HUGO_AURA_CONFIG_MGR__.saveEncPassword(
-          password ? password : exiPassword
-        );
-        break;
-      case "update":
-        const result = await global.__HUGO_AURA_CONFIG_MGR__.switchToDecConfig(
-          global.__HUGO_AURA_CONFIG__,
-          null
-        );
-        if (result.success) {
-          ipcRenderer.invoke("$aura.config.setConfigEncSettings", {
-            target: true,
-          });
-          global.ipcRenderer.invoke("$aura.config.dispatchConfigFromRenderer", {
-            data: JSON.stringify(global.__HUGO_AURA_CONFIG__),
-          });
-          global.__HUGO_AURA_CONFIG_MGR__.encryptConfig(
-            global.__HUGO_AURA_CONFIG__,
-            password ? password : exiPassword
-          );
-          global.__HUGO_AURA_CONFIG_MGR__.saveEncPassword(
-            password ? password : exiPassword
-          );
-        } else {
-          // TODO: Error handling
-        }
-        break;
+const functions = {
+  commitPasswordSettings: (changes) => {
+    const pending = passwordSettingsQueue.then(async () => {
+      const live = global.__HUGO_AURA_CONFIG__;
+      const manager = global.__HUGO_AURA_CONFIG_MGR__;
+      const candidate = JSON.parse(JSON.stringify(live));
+      Object.assign(candidate.auraSettings, changes);
+      let saved;
+      if (candidate.auraSettings.encryptConfig && !manager.useEncConfig) {
+        saved = await manager.enableConfigEncryption(candidate);
+      } else if (changes.encryptConfig === false && manager.useEncConfig) {
+        saved = (await manager.switchToDecConfig(candidate)).success;
+      } else {
+        saved = await manager.writeConfig(candidate);
+      }
+      if (!saved) return false;
+      if (manager.publishPasswordSettings) manager.publishPasswordSettings(changes);
+      else Object.assign(live.auraSettings, changes);
+      return true;
+    }).catch((err) => {
+      console.error("[HugoAura] Failed to save password settings:", err);
+      return false;
+    });
+    passwordSettingsQueue = pending;
+    return pending;
+  },
+  savePasswordSwitch: async (changes, key, el, descriptionArea) => {
+    if (await functions.commitPasswordSettings(changes)) return;
+    if (el) el.checked = global.__HUGO_AURA_CONFIG__.auraSettings[key];
+    if (descriptionArea) {
+      const originalDesc = descriptionArea.innerHTML;
+      descriptionArea.textContent = passwordSaveError;
+      descriptionArea.classList.add("ase-desc-error-hint");
+      setTimeout(() => {
+        descriptionArea.innerHTML = originalDesc;
+        descriptionArea.classList.remove("ase-desc-error-hint");
+      }, 3000);
     }
   },
-
   /**
    *
    * @param {SHA256EncryptedPassword} password
@@ -106,26 +93,12 @@ const functions = {
       "acp-auth-cancel-btn"
     )[0];
 
-    /**
-     * 保存新哈希 + 启用标志 + (必要时) 触发加密配置刷新。
-     *
-     * 二次确认弹窗只是"防手滑"的体验增强, 绝不能成为密码能否落盘的前提:
-     * 旧实现把落盘写在弹窗回调里, 一旦弹窗元素缺失 / 装配异常, 这里直接抛错,
-     * 而 settingsRenderer 的提交回调没有 try/catch, 异常被静默吞掉 ——
-     * 用户看到的现象就是"密码格式正确、也确实填了, 但开关死活打不开
-     * (配置里的哈希仍等于默认值)"。
-     */
     const commitPassword = async () => {
-      global.__HUGO_AURA_CONFIG__.auraSettings.settingsPasswordWithSalt =
-        password;
-      // 启用标志必须在加密刷新之前写入: encryptConfig 开启时,
-      // settingsPassword* 的赋值不会即时落盘 (留给随后的加密流程补写);
-      // 若把该标志放在加密流程之后赋值, 就会成为一次没有后续写盘的动作,
-      // 重启后回弹为关闭 (表现为 "设置密码后开关仍打不开")。
-      global.__HUGO_AURA_CONFIG__.auraSettings.settingsPasswordEnabled = true;
-      if (global.__HUGO_AURA_CONFIG__.auraSettings.encryptConfig) {
-        functions.handleEnableConfigEncryption("update", password);
-      }
+      const saved = await functions.commitPasswordSettings({
+        settingsPasswordWithSalt: password,
+        settingsPasswordEnabled: true,
+      });
+      return saved ? { valid: true } : { valid: false, hint: passwordSaveError };
     };
 
     // 弹窗不可用时直接落盘: 宁可少一次"再输一遍"的防手滑, 也不能让密码设不上
@@ -134,8 +107,7 @@ const functions = {
         "[HugoAura] 二次确认弹窗不可用, 直接保存访问密码。原因:",
         reason
       );
-      await commitPassword();
-      return { valid: true };
+      return await commitPassword();
     };
 
     if (
@@ -173,11 +145,11 @@ const functions = {
     const handleExit = async () => {
       const result = await awaitCompletePromise;
       if (result) {
-        return { valid: true };
+        return result;
       } else {
         const inputEl = document.getElementById("auraSettingsPasswd");
         // @ts-expect-error
-        inputEl.value = "";
+        if (inputEl) inputEl.value = "";
         return { valid: false, hint: "未能验证密码, 请重试" };
       }
     };
@@ -201,12 +173,7 @@ const functions = {
       if (result.valid) {
         await global.__HUGO_AURA_UI_FUNCTIONS__.config.hideAndResetAuthDialog();
 
-        // 无条件保存校验通过的新哈希: PBKDF2 重构时误将落盘收进
-        // needsUpgrade 分支, 导致新密码设置成功后哈希永远不写入配置,
-        // 密码保护无法启用 (Issue #12)。password 即本次输入的新哈希,
-        // 无需对二次输入重新做一次 PBKDF2。
-        await commitPassword();
-        if (resolveFn) resolveFn(true);
+        if (resolveFn) resolveFn(await commitPassword());
         return;
       } else {
         showFailedAnimation(inputEl);
@@ -297,22 +264,11 @@ const auraSettings = [
               return;
             }
           }
-          global.__HUGO_AURA_CONFIG__.auraSettings.settingsPasswordEnabled =
-            newVal;
-          if (
-            newVal &&
-            global.__HUGO_AURA_CONFIG__.auraSettings.encryptConfig
-          ) {
-            functions.handleEnableConfigEncryption("enc", null);
-          } else if (
-            !newVal &&
-            global.__HUGO_AURA_CONFIG__.auraSettings.encryptConfig
-          ) {
-            await global.__HUGO_AURA_CONFIG_MGR__.switchToDecConfig(
-              global.__HUGO_AURA_CONFIG__,
-              null
-            );
-          }
+          await functions.savePasswordSwitch(
+            newVal ? { settingsPasswordEnabled: true }
+              : { settingsPasswordEnabled: false, encryptConfig: false },
+            "settingsPasswordEnabled", el, descriptionArea
+          );
         },
       },
       {
@@ -336,17 +292,11 @@ const auraSettings = [
         valueGetter: () => {
           return global.__HUGO_AURA_CONFIG__.auraSettings.encryptConfig;
         },
-        callbackFn: async (newVal) => {
+        callbackFn: async (newVal, el, _opArea, descriptionArea) => {
           if (typeof newVal !== "boolean") return;
-          global.__HUGO_AURA_CONFIG__.auraSettings.encryptConfig = newVal;
-          if (newVal) {
-            functions.handleEnableConfigEncryption("enc", null);
-          } else {
-            await global.__HUGO_AURA_CONFIG_MGR__.switchToDecConfig(
-              global.__HUGO_AURA_CONFIG__,
-              null
-            );
-          }
+          await functions.savePasswordSwitch(
+            { encryptConfig: newVal }, "encryptConfig", el, descriptionArea
+          );
         },
       },
       {
@@ -392,16 +342,7 @@ const auraSettings = [
 
           const promptResult = await functions.handle2ndPasswordPrompt(result);
 
-          // 密码确认成功后自动启用: settingsPasswordEnabled 已在
-          // handle2ndPasswordPrompt 里提前置 true, 这里把开关 UI 同步到
-          // 已启用状态, 并对配置值做一次兜底。
           if (promptResult.valid) {
-            if (
-              !global.__HUGO_AURA_CONFIG__.auraSettings.settingsPasswordEnabled
-            ) {
-              global.__HUGO_AURA_CONFIG__.auraSettings.settingsPasswordEnabled =
-                true;
-            }
             const toggleEl = document.getElementById(
               "enableAuraSettingsPasswd"
             );

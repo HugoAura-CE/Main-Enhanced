@@ -87,7 +87,6 @@ const FEATURES = [
   { done: true, text: "阻止希沃管家前端 Audit 上报行为" },
   { done: true, text: "屏蔽屏幕锁 / 自定义屏幕锁行为" },
   { done: true, text: "禁用屏幕保护" },
-  { done: true, text: "自定义屏保图片 (SeewoAbility 屏保图替换 / 自动备份还原)" },
   { done: true, text: "禁止希沃管家自动更新" },
   { done: true, text: "阻止远程关机" },
   { done: true, text: "阻止远程锁屏" },
@@ -281,7 +280,7 @@ const buildAboutHtml = () => {
         </div>
         <div class="aura-about-license-text">
           导出内容: 全部 Aura 设置、插件启用状态与权限、各插件的私有设置。文件包含访问密码的
-          哈希, 请妥善保管。导出文件为明文 (加密标志强制置 false, 导入后可在目标设备重新开启加密)。
+          哈希, 请妥善保管。导出文件为明文，导入不会改变目标设备的配置加密状态。
         </div>
         <div class="aura-about-config-io">
           <button id="auraConfigExportBtn" type="button" class="aura-audit-btn aura-about-btn-accent">导出配置</button>
@@ -343,39 +342,36 @@ const initAboutSubPage = () => {
     if (!payload) return;
     try {
       if (importBtn2) importBtn2.disabled = true;
-      // 1) 插件私有设置先落盘 (未安装的插件由主进程自动跳过)
+      if (!(await global.__HUGO_AURA_CONFIG_MGR__.applyImportedConfig(payload.config))) {
+        setIoStatus("导入失败：配置未能写入磁盘。", true);
+        return;
+      }
+      if (global.__HUGO_AURA_UI_REACTIVES__?.config) {
+        global.__HUGO_AURA_UI_REACTIVES__.config.isConfigPendingWrite = false;
+      }
+      // 主配置成功落盘后才写插件私有设置。
       const applyRes = await global.ipcRenderer.invoke(
         "$aura.config.applyPluginSettings",
         { settingsMap: payload.pluginSettings || {} }
-      );
-      // 2) 原位替换渲染层配置: 走代理赋值触发事件与持久化;
-      //    当前存在而导入配置没有的键一并删除
-      const imported = payload.config;
-      const current = global.__HUGO_AURA_CONFIG__;
-      for (const key of Object.keys(current)) {
-        if (!(key in imported)) delete current[key];
-      }
-      for (const key of Object.keys(imported)) {
-        current[key] = imported[key];
-      }
-      // 3) 保存 + 提示重启
-      await global.__HUGO_AURA_UI_FUNCTIONS__.config.handleSaveConfig();
+      ).catch(() => null);
       const appliedList =
         applyRes && applyRes.data && applyRes.data.applied
           ? applyRes.data.applied.join(", ")
           : "";
       setIoStatus(
-        `导入完成${appliedList ? ` (插件设置已写入: ${appliedList})` : ""}。建议重启管家以完全生效。`,
-        false
+        !applyRes?.success
+          ? "主配置已导入，但插件设置未应用。建议重启管家。"
+          : `导入完成${appliedList ? ` (插件设置已写入: ${appliedList})` : ""}。建议重启管家以完全生效。`,
+        !applyRes?.success
       );
-      if (importBtn2) {
-        importBtn2.textContent = "导入配置";
-        delete importBtn2.dataset.confirm;
-      }
     } catch (err) {
       setIoStatus(`导入失败: ${String(err)}`, true);
     } finally {
-      if (importBtn2) importBtn2.disabled = false;
+      if (importBtn2) {
+        importBtn2.disabled = false;
+        importBtn2.textContent = "导入配置";
+        delete importBtn2.dataset.confirm;
+      }
     }
   };
 
@@ -439,7 +435,7 @@ const initAboutSubPage = () => {
         }
         pendingImport = res.data.payload;
         setIoStatus(
-          `将导入: ${res.data.path} (导出来自 Aura ${pendingImport.auraVersion || "?"})。导入将覆盖当前全部设置并关闭加密模式, 建议先导出当前配置作为备份。`,
+          `将导入: ${res.data.path} (导出来自 Aura ${pendingImport.auraVersion || "?"})。缺失项将使用默认值，当前加密状态不变。`,
           true
         );
         importBtn.textContent = "确认导入";

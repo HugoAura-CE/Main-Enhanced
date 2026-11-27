@@ -98,7 +98,7 @@ const deriveLegacyLmakKey = (mac, salt) =>
 
 const saveLegacyEncPassword = async (manager, password) => {
   const randomSalt = crypto.randomBytes(CRYPTO_SETTINGS_AES.saltLength);
-  const macAddr = manager.priv_getMacAddr();
+  const macAddr = await readLegacyMac(manager);
   if (!macAddr) throw new Error("Mac is null or undefined");
   const key = deriveLegacyLmakKey(macAddr, randomSalt);
   const iv = crypto.randomBytes(CRYPTO_SETTINGS_AES.ivLength);
@@ -108,10 +108,15 @@ const saveLegacyEncPassword = async (manager, password) => {
   });
   let encryptedPassword = cipherIns.update(password, "utf-8", "hex");
   encryptedPassword += cipherIns.final("hex");
-  await registryManager.createOrUpdateRegKey(LMAK_SETTINGS_BASE, "LMAK_Value", encryptedPassword, true);
-  await registryManager.createOrUpdateRegKey(LMAK_SETTINGS_BASE, "LMAK_IV", iv.toString("hex"), true);
-  await registryManager.createOrUpdateRegKey(LMAK_SETTINGS_BASE, "LMAK_Salt", randomSalt.toString("hex"), true);
-  await registryManager.createOrUpdateRegKey(LMAK_SETTINGS_BASE, "LMAK_AuthTag", cipherIns.getAuthTag().toString("hex"), true);
+  for (const [keyName, value] of Object.entries({
+    LMAK_Value: encryptedPassword,
+    LMAK_IV: iv.toString("hex"),
+    LMAK_Salt: randomSalt.toString("hex"),
+    LMAK_AuthTag: cipherIns.getAuthTag().toString("hex"),
+  })) {
+    const saved = await registryManager.createOrUpdateRegKey(LMAK_SETTINGS_BASE, keyName, value, true);
+    if (!saved.success) return false;
+  }
   return true;
 };
 
@@ -213,6 +218,7 @@ class ConfigManager {
         "$aura.config.updateConfigEncSettings",
         (/** @type {boolean} */ newVal) => {
           this.useEncConfig = newVal;
+          this.decConfigCache = null;
         }
       );
     }
@@ -286,7 +292,7 @@ class ConfigManager {
   getEncConfigStamp() {
     try {
       const st = fs.statSync(this.encConfigPath);
-      return `${st.size}:${st.mtimeMs}`;
+      return `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
     } catch {
       return null;
     }
@@ -311,20 +317,16 @@ class ConfigManager {
     try {
       let config = {};
       if (this.useEncConfig) {
+        const stamp = this.getEncConfigStamp();
+        if (stamp !== null && this.decConfigCache?.stamp === stamp) {
+          this.isConfigReadFailed = false;
+          return JSON.parse(JSON.stringify(this.decConfigCache.config));
+        }
+        this.decConfigCache = null;
         const hashedPasswdResultObj = this.retrieveEncPassword();
         if (hashedPasswdResultObj.success && hashedPasswdResultObj.data) {
-          // 文件指纹缓存: .dat 未变化时直接返回缓存配置的深拷贝,
-          // 免去 PBKDF2(100k)+AES 全量解密 (钩子按消息粒度高频调用)
-          const stamp = this.getEncConfigStamp();
-          if (
-            stamp !== null &&
-            this.decConfigCache &&
-            this.decConfigCache.stamp === stamp
-          ) {
-            return JSON.parse(JSON.stringify(this.decConfigCache.config));
-          }
-
-          config = this.decryptConfig(hashedPasswdResultObj.data).data;
+          const decrypted = this.decryptConfig(hashedPasswdResultObj.data);
+          config = decrypted.success ? decrypted.data : null;
 
           if (!config) {
             this.isConfigReadFailed = true;
@@ -332,18 +334,15 @@ class ConfigManager {
           }
 
           const stampAfter = this.getEncConfigStamp();
-          if (stampAfter !== null) {
-            this.decConfigCache = { stamp: stampAfter, config };
+          if (stamp !== null && stamp === stampAfter) {
+            this.decConfigCache = { stamp, config: JSON.parse(JSON.stringify(config)) };
           }
         } else {
           console.error(
-            "[HugoAura / Config / ERROR] Failed to decrypt config, falling back to use plain config"
+            "[HugoAura / Config / ERROR] Failed to retrieve the encrypted config credential"
           );
-          this.useEncConfig = false;
           this.isConfigReadFailed = true;
-          config = JSON.parse(fs.readFileSync(this.configPath, "utf8"));
-          if (this.isConfigReadFailed) this.isConfigReadFailed = false;
-          return config; // This behaviour should be changed later
+          return this.getDefaultConfig();
         }
       } else {
         config = JSON.parse(fs.readFileSync(this.configPath, "utf8"));
@@ -403,23 +402,23 @@ class ConfigManager {
       if (this.useEncConfig) {
         const hashedPasswdResultObj = await this.retrieveEncPasswordAsync();
         if (hashedPasswdResultObj.success && hashedPasswdResultObj.data) {
-          this.encryptConfig(config, hashedPasswdResultObj.data);
+          if (!this.encryptConfig(config, hashedPasswdResultObj.data)) return false;
         } else {
           console.error(
             "[HugoAura / Config / Write / ERROR] Failed to write config: Retrieve enc password failed"
           );
-          console.warn(
-            "[HugoAura / Config / Write / WARN] Falling back to use plain config."
-          );
-          this.writePlainConfigSync(config);
-          this.useEncConfig = false;
+          return false;
         }
       } else {
         this.writePlainConfigSync(config);
       }
 
       if (this.side === "renderer") {
-        global.ipcRenderer.send("$aura.config.refreshMainConfig");
+        try {
+          global.ipcRenderer.send("$aura.config.refreshMainConfig");
+        } catch (err) {
+          console.warn("[HugoAura / Config] Saved, but main process refresh failed:", err);
+        }
       }
 
       return true;
@@ -716,7 +715,6 @@ class ConfigManager {
    * @param {SHA256EncryptedPassword} passwd
    */
   encryptConfig(configData, passwd) {
-    registryManager.initRegistrySync();
     const salt = crypto.randomBytes(CRYPTO_SETTINGS_AES.saltLength);
     const key = crypto.pbkdf2Sync(
       passwd,
@@ -749,7 +747,16 @@ class ConfigManager {
       Buffer.from(JSON.stringify(encConfigFinal)).toString("base64");
 
     try {
-      fs.writeFileSync(this.encConfigPath, base64EncConfig, "utf-8");
+      const tmpPath = `${this.encConfigPath}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+      try {
+        fs.writeFileSync(tmpPath, base64EncConfig, "utf-8");
+        fs.renameSync(tmpPath, this.encConfigPath);
+      } finally {
+        try { fs.unlinkSync(tmpPath); } catch (err) {
+          if (err.code !== "ENOENT") console.warn("[HugoAura / Config] Failed to remove config temp file:", err);
+        }
+      }
+      this.decConfigCache = null;
       // 明文残留清理: 开启加密后, config.json 与它的崩溃备份 (.bak) /
       // 半成品 (.tmp) 都必须删除, 否则明文配置一直留在盘上, 加密形同虚设
       for (const leftover of [
@@ -897,8 +904,37 @@ class ConfigManager {
     }
   }
 
+  async enableConfigEncryption(config) {
+    if (this.useEncConfig) return this.writeConfig(config);
+    try {
+      if (fs.existsSync(this.encConfigPath)) return false;
+      // The encryption key is independent of the settings access password.
+      const key = crypto.randomBytes(32).toString("hex");
+      if (!(await this.saveEncPassword(key))) return false;
+      if (!this.encryptConfig(config, key)) return false;
+    } catch (err) {
+      console.error("[HugoAura / Config] Failed to enable encryption:", err);
+      return false;
+    }
+    await this.publishEncryptionMode(true);
+    return true;
+  }
+
+  async publishEncryptionMode(target) {
+    this.useEncConfig = target;
+    this.decConfigCache = null;
+    try {
+      global.__HUGO_AURA_EVENT_BUS__?.emit("$aura.config.updateConfigEncSettings", target);
+      if (this.side === "renderer") {
+        await global.ipcRenderer.invoke("$aura.config.setConfigEncSettings", { target });
+        global.ipcRenderer.send("$aura.config.refreshMainConfig");
+      }
+    } catch (err) {
+      console.warn("[HugoAura / Config] Saved, but encryption mode notification failed:", err);
+    }
+  }
+
   /**
-   *
    * @param {Record<any, any> | null} curConfig
    * @param {SHA256EncryptedPassword | undefined | null} passwd
    * @returns {Promise<{success: boolean}>}
@@ -922,27 +958,28 @@ class ConfigManager {
       decConfig = getDecConfigResult.data;
     }
 
-    this.useEncConfig = false;
-    await this.clearEncPasswdRegKey();
-    // @ts-expect-error
-    this.writeConfig(curConfig ? curConfig : decConfig);
+    const config = curConfig || decConfig;
+    if (!config) return { success: false };
     try {
-      fs.unlinkSync(this.encConfigPath);
-    } catch {
-      console.debug("[HugoAura / Config] Enc config not exists, skipping...");
+      this.writePlainConfigSync(config);
+      try {
+        fs.unlinkSync(this.encConfigPath);
+      } catch (err) {
+        if (err.code !== "ENOENT") {
+          fs.unlinkSync(this.configPath);
+          throw err;
+        }
+      }
+    } catch (err) {
+      console.error("[HugoAura / Config] Failed to switch to plaintext:", err);
+      return { success: false };
     }
-    global.__HUGO_AURA_EVENT_BUS__.emit(
-      "$aura.config.updateConfigEncSettings",
-      false
-    );
-    if (this.side === "renderer") {
-      global.ipcRenderer.invoke("$aura.config.setConfigEncSettings", {
-        target: false,
-      });
-      global.ipcRenderer.invoke("$aura.config.dispatchConfigFromRenderer", {
-        data: JSON.stringify(curConfig),
-      });
+    try {
+      await this.clearEncPasswdRegKey();
+    } catch (err) {
+      console.warn("[HugoAura / Config] Failed to remove the unused credential:", err);
     }
+    await this.publishEncryptionMode(false);
     return {
       success: true,
     };

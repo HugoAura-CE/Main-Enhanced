@@ -4,6 +4,7 @@ const __SCOPE = "main";
 
 const fs = require("fs");
 const path = require("path");
+const { clearAudit } = require("../../../mainProcess/hooks/auditWriter");
 
 /**
  * 指令审计日志可视化 IPC (Audit Log Viewer)
@@ -165,11 +166,10 @@ const applyAuditIpcHandler = (ipcMain) => {
     /**
      * @param {import("electron").IpcMainInvokeEvent} _evt
      * @param {{ target: "cloud" | "peek" | "all" }} arg
-     * @returns {{ success: boolean, error: string | null }}
+     * @returns {Promise<{ success: boolean, error: string | null }>}
      */
-    (_evt, arg) => {
-      const logDir = getLogsDir();
-      if (!logDir) {
+    async (_evt, arg) => {
+      if (!global.__HUGO_AURA__?.auraDir) {
         return { success: false, error: "LOG_DIR_UNAVAILABLE" };
       }
 
@@ -183,7 +183,7 @@ const applyAuditIpcHandler = (ipcMain) => {
 
       for (const fileName of targets) {
         try {
-          fs.writeFileSync(path.join(logDir, fileName), "");
+          await clearAudit(fileName);
         } catch (err) {
           console.error(
             `[HugoAura / Audit / Error] Failed to clear ${fileName}:`,

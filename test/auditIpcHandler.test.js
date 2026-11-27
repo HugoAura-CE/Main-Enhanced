@@ -35,11 +35,18 @@ const withTempAuraDir = (fn) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aura-audit-"));
   const prev = global.__HUGO_AURA__;
   global.__HUGO_AURA__ = { auraDir: dir };
-  try {
-    return fn(dir);
-  } finally {
+  const restore = () => {
     global.__HUGO_AURA__ = prev;
     fs.rmSync(dir, { recursive: true, force: true });
+  };
+  try {
+    const result = fn(dir);
+    if (result?.then) return result.finally(restore);
+    restore();
+    return result;
+  } catch (err) {
+    restore();
+    throw err;
   }
 };
 
@@ -229,8 +236,8 @@ test("exportLogs: 无记录时返回空文本", () => {
   });
 });
 
-test("clearLogs: 按 target 清空对应文件", () => {
-  withTempAuraDir((dir) => {
+test("clearLogs: 按 target 清空对应文件", async () => {
+  await withTempAuraDir(async (dir) => {
     const logDir = writeCloud(dir, [{ ts: "2026-01-01T00:00:01.000Z", url: "/a" }]);
     const peekFile = path.join(logDir, "screenPeekAudit.log");
     fs.writeFileSync(peekFile, JSON.stringify({ ts: "x", action: "peek_start" }) + "\n");
@@ -238,7 +245,7 @@ test("clearLogs: 按 target 清空对应文件", () => {
     const ipc = makeFakeIpcMain();
     applyAuditIpcHandler(ipc);
 
-    const res = ipc.invoke("$aura.audit.clearLogs", { target: "cloud" });
+    const res = await ipc.invoke("$aura.audit.clearLogs", { target: "cloud" });
     assert.strictEqual(res.success, true);
     assert.strictEqual(
       fs.readFileSync(path.join(logDir, "cloudCommandAudit.log"), "utf8"),
@@ -249,15 +256,15 @@ test("clearLogs: 按 target 清空对应文件", () => {
   });
 });
 
-test("clearLogs: target=all 清空全部", () => {
-  withTempAuraDir((dir) => {
+test("clearLogs: target=all 清空全部", async () => {
+  await withTempAuraDir(async (dir) => {
     const logDir = writeCloud(dir, [{ ts: "2026-01-01T00:00:01.000Z", url: "/a" }]);
     const peekFile = path.join(logDir, "screenPeekAudit.log");
     fs.writeFileSync(peekFile, "{}\n");
 
     const ipc = makeFakeIpcMain();
     applyAuditIpcHandler(ipc);
-    const res = ipc.invoke("$aura.audit.clearLogs", {});
+    const res = await ipc.invoke("$aura.audit.clearLogs", {});
 
     assert.strictEqual(res.success, true);
     assert.strictEqual(

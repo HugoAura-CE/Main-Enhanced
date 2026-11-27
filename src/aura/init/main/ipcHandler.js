@@ -137,6 +137,7 @@ const buildIpcMain = (electron) => {
   const { applyAuraUpdateIpcHandler } = require("./ipcModules/auraUpdateIpcHandler");
 
   ipcMain.handle("$aura.base.restartApplication", async () => {
+    await require("../../mainProcess/hooks/auditWriter").flushAll();
     app.relaunch();
     app.exit(0);
   });

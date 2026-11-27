@@ -9,7 +9,7 @@ const path = require("path");
  * 真实加载 src/aura/init/main/ipcModules/ 下的每一个 IPC 模块,
  * 并注册到假 ipcMain 上。
  *
- * 背景 (真机事故): screensaverIpcHandler.js 的相对路径少写了一级 "../",
+ * 背景 (真机事故): 曾有 IPC 模块的相对路径少写了一级 "../",
  * 模块加载抛 MODULE_NOT_FOUND → buildIpcMain 崩溃 → ipcInit 不置位 →
  * 同进程每个新窗口重试时连环 "second handler" 崩溃。此前的单测对该模块
  * 一律用 require.cache 桩替代, 从未真正 require 过, 抓不住这类错误。
@@ -47,8 +47,6 @@ const LOADERS = {
     require("../src/aura/init/main/ipcModules/auraUpdateIpcHandler"),
   "pluginIpcHandler.js": () =>
     require("../src/aura/init/main/ipcModules/pluginIpcHandler"),
-  "screensaverIpcHandler.js": () =>
-    require("../src/aura/init/main/ipcModules/screensaverIpcHandler"),
 };
 
 /** 在 node_modules 下放置极简 electron 桩 (幂等) */
