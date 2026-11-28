@@ -1,114 +1,84 @@
 const path = require("path");
 const fs = require("fs");
-const os = require("os");
 const util = require("util");
 
-/**
- *
- * @param {import("../aura/types/main/core").WindowName} windowName
- */
-const initLogger = (windowName) => {
-  const logDir = path.join(global.__HUGO_AURA__.auraDir, "logs");
+const LOG_RETENTION_MS = 15 * 24 * 60 * 60 * 1000;
+const DAILY_LOG_NAME = /^HugoAura-SSA-\d{4}-\d{2}-\d{2}\.log$/;
+let writeLine;
 
-  global.__HUGO_AURA__.logDir = logDir;
-
-  if (!fs.existsSync(logDir)) {
-    fs.mkdirSync(logDir, { recursive: true });
-  }
-
-  cleanupOldLogs(logDir);
-  const logFile = getLogFileName(logDir);
-  const logStream = fs.createWriteStream(logFile, { flags: "a" });
-
-  const timestamp = new Date().toISOString();
-  const startupMsg = `\n=== [${timestamp}] HugoAura 窗口启动: ${windowName} ===\n\n`;
-  logStream.write(startupMsg);
-
-  const originalConsole = {
-    log: console.log,
-    error: console.error,
-    warn: console.warn,
-    info: console.info,
-    debug: console.debug,
-  };
-
-  console.log = function (...args) {
-    const msg = util.format(`[LOG] <${windowName}>`, ...args) + "\n";
-    logStream.write(msg);
-    originalConsole.log.apply(console, args);
-  };
-
-  console.error = function (...args) {
-    const msg = util.format(`[ERROR] <${windowName}>`, ...args) + "\n";
-    logStream.write(msg);
-    originalConsole.error.apply(console, args);
-  };
-
-  console.warn = function (...args) {
-    const msg = util.format(`[WARN] <${windowName}>`, ...args) + "\n";
-    logStream.write(msg);
-    originalConsole.warn.apply(console, args);
-  };
-
-  console.info = function (...args) {
-    const msg = util.format(`[INFO] <${windowName}>`, ...args) + "\n";
-    logStream.write(msg);
-    originalConsole.info.apply(console, args);
-  };
-
-  console.debug = function (...args) {
-    if (!process.argv.includes("--aura-debug")) return;
-    const msg = util.format(`[DEBUG] <${windowName}>`, ...args) + "\n";
-    logStream.write(msg);
-    originalConsole.debug.apply(console, args);
-  };
-
-  process.on("uncaughtException", (err) => {
-    console.error("[CRITICAL] UNCAUGHT EXCEPTION:", err);
-  });
-
-  console.log("[HugoAura / Logger] Logger initialized. Log file:", logFile);
-};
-
-const cleanupOldLogs = (logDir) => {
-  try {
-    const files = fs.readdirSync(logDir);
-    const now = new Date();
-    const daysAgo = new Date(now.getTime() - 15 * 24 * 60 * 60 * 1000);
-
-    files.forEach((file) => {
-      if (file.endsWith(".log")) {
-        const filePath = path.join(logDir, file);
-        const stats = fs.statSync(filePath);
-
-        // 如果文件创建时间超过两周, 则删除
-        if (stats.birthtime < daysAgo) {
-          fs.unlinkSync(filePath);
-          console.log(
-            `[HugoAura / Logger / Cleanup] Cleaned log file: ${file}`
-          );
-        }
+const cleanupOldLogs = async (logDir, activeFile, warn) => {
+  const cutoff = Date.now() - LOG_RETENTION_MS;
+  for (const file of await fs.promises.readdir(logDir)) {
+    if (file === activeFile || !DAILY_LOG_NAME.test(file)) continue;
+    const filePath = path.join(logDir, file);
+    try {
+      const stats = await fs.promises.lstat(filePath);
+      if (stats.isFile() && stats.mtimeMs < cutoff) {
+        await fs.promises.unlink(filePath);
       }
-    });
-  } catch (error) {
-    console.error(
-      "[HugoAura / Logger / Cleanup] Unexpected error occurred cleaning log file:",
-      error
-    );
+    } catch (err) {
+      if (err.code !== "ENOENT") warn("[HugoAura / Logger] Log cleanup failed:", err);
+    }
   }
 };
 
-/**
- * 生成每日 Log 文件路径
- * @param {string} logDir 日志目录路径
- * @param {string} _windowName 窗口名称 (暂时无用)
- * @returns {string} 日志文件路径
- */
-const getLogFileName = (logDir, _windowName) => {
-  const today = new Date();
-  const dateStr = today.toISOString().split("T")[0]; // YYYY-MM-DD 格式
-  const logFileName = `HugoAura-SSA-${dateStr}.log`;
-  return path.join(logDir, logFileName);
+const initLogger = (windowName) => {
+  if (!writeLine) {
+    const logDir = path.join(global.__HUGO_AURA__.auraDir, "logs");
+    global.__HUGO_AURA__.logDir = logDir;
+    const date = new Date().toISOString().slice(0, 10);
+    const file = `HugoAura-SSA-${date}.log`;
+    const warn = console.warn.bind(console);
+    let logStream;
+    try {
+      fs.mkdirSync(logDir, { recursive: true });
+      logStream = fs.createWriteStream(path.join(logDir, file), { flags: "a" });
+    } catch (err) {
+      warn("[HugoAura / Logger] Could not open diagnostic log:", err);
+      return;
+    }
+
+    let paused = false;
+    let failed = false;
+    let dropped = 0;
+    writeLine = (level, message) => {
+      if (failed) return;
+      if (paused) {
+        dropped++;
+        return;
+      }
+      paused = !logStream.write(`[${new Date().toISOString()}] [${level}] [pid=${process.pid}] ${message}\n`);
+    };
+    logStream.on("error", (err) => {
+      failed = true;
+      warn("[HugoAura / Logger] Diagnostic log write failed:", err);
+    });
+    logStream.on("drain", () => {
+      paused = false;
+      if (!dropped) return;
+      const count = dropped;
+      dropped = 0;
+      writeLine("WARN", `[HugoAura / Logger] Skipped ${count} lines while the log stream was busy.`);
+    });
+
+    for (const level of ["log", "error", "warn", "info", "debug"]) {
+      const original = console[level].bind(console);
+      console[level] = (...args) => {
+        if (level === "debug" && !process.argv.includes("--aura-debug")) return;
+        if (!failed && !paused) writeLine(level.toUpperCase(), util.format(...args));
+        else if (paused && !failed) dropped++;
+        original(...args);
+      };
+    }
+    process.on("uncaughtExceptionMonitor", (err) => {
+      writeLine("ERROR", util.format("[CRITICAL] UNCAUGHT EXCEPTION:", err));
+    });
+    void cleanupOldLogs(logDir, file, warn).catch((err) => {
+      warn("[HugoAura / Logger] Log cleanup failed:", err);
+    });
+  }
+
+  writeLine("INFO", `HugoAura 窗口启动: ${windowName}`);
 };
 
 module.exports = { initLogger };

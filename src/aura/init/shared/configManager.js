@@ -434,6 +434,7 @@ class ConfigManager {
     try {
       if (fs.existsSync(this.configPath) || fs.existsSync(this.encConfigPath)) {
         const userConfig = this.readConfig();
+        if (this.isConfigReadFailed) return userConfig;
         if (global.__HUGO_AURA__.configInit) {
           config = userConfig;
           return userConfig;

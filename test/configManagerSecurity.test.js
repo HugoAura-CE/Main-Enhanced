@@ -42,7 +42,7 @@ function harness(values = {}, child = childProcess, platform = process.platform)
   vm.runInNewContext(source, context, { filename: "configManager.js" });
   const manager = Object.create(context.module.exports.prototype);
   manager.priv_getMacAddr = () => "AABBCCDDEEFF";
-  return { manager, state };
+  return { manager, state, context };
 }
 
 function legacy(fakeMac = false) {
@@ -298,6 +298,21 @@ function tempConfig(t, manager) {
   manager.encConfigPath = path.join(root, "enc.dat");
   return root;
 }
+
+test("首次读取密文失败时默认设置只用于启动，不覆盖原配置", (t) => {
+  const { manager, context } = harness();
+  tempConfig(t, manager);
+  context.__HUGO_AURA__ = { configInit: false };
+  manager.useEncConfig = true;
+  manager.getDefaultConfig = () => ({ fallback: true });
+  manager.retrieveEncPassword = () => ({ success: true, data: password });
+  manager.decryptConfig = () => ({ success: false, data: {} });
+  manager.writeConfig = () => assert.fail("must not overwrite the unreadable configuration");
+  fs.writeFileSync(manager.encConfigPath, "unreadable configuration");
+  assert.equal(manager.loadConfig().fallback, true);
+  assert.equal(manager.isConfigReadFailed, true);
+  assert.equal(fs.readFileSync(manager.encConfigPath, "utf8"), "unreadable configuration");
+});
 
 test("DPAPI 存储失败保留原明文，不发布密文", windowsOnly, async (t) => {
   const { manager, state } = harness();

@@ -5,10 +5,7 @@ const path = require("path");
 
 class RendererHooksManager {
   loadHooks() {
-    if (
-      global.__HUGO_AURA__.uiHooks &&
-      Object.keys(global.__HUGO_AURA__.uiHooks).length !== 0
-    ) {
+    if (global.__HUGO_AURA__.uiHooks?.size > 0) {
       return global.__HUGO_AURA__.uiHooks;
     }
 

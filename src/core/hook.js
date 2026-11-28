@@ -61,6 +61,7 @@ const plsUtils = require("../aura/utils/pls");
 const stringUtils = require("../aura/utils/string");
 
 const { initLogger } = require("../aura/init/main/logger");
+const { performance } = require("perf_hooks");
 
 const getUserDocumentsDirPath = () => {
   const registryManager = new RegistryManager();
@@ -120,33 +121,11 @@ const launcher = ({ central, windowName, config }) => {
     app.exit(0);
   };
 
-  global.__HUGO_AURA__.auraDir = path.join(
-    getUserDocumentsDirPath(),
-    "HugoAura"
-  );
-
-  // >>> Init Logger <<< //
+  if (!global.__HUGO_AURA__.auraDir) {
+    global.__HUGO_AURA__.auraDir = path.join(getUserDocumentsDirPath(), "HugoAura");
+  }
   initLogger(windowName);
 
-  console.log("[HugoAura / Loaded] Aura is loaded!");
-
-  // >>> 事件循环阻塞记录仪 (界面卡死诊断) <<<
-  // 每秒校准一次; 主进程事件循环一旦被同步任务卡住 (磁盘 I/O / 重型加密 /
-  // 死循环), 这里会量出实际阻塞时长并写进日志 —— 下次 "界面卡死" 的报告
-  // 可以直接拿日志里的 Diag 行对齐卡死时间点与时长, 不用再猜原因。
-  let diagLastTick = Date.now();
-  const DIAG_TICK_MS = 1000;
-  const diagTimer = setInterval(() => {
-    const now = Date.now();
-    const lag = now - diagLastTick - DIAG_TICK_MS;
-    diagLastTick = now;
-    if (lag >= 1000) {
-      console.warn(
-        `[HugoAura / Diag] 主进程事件循环阻塞约 ${lag}ms (窗口: ${windowName}) — 界面若在此刻卡死, 卡死时长与本条对应`
-      );
-    }
-  }, DIAG_TICK_MS);
-  if (typeof diagTimer.unref === "function") diagTimer.unref();
   console.debug(`[HugoAura / Debug] curWindowName: ${windowName}`);
 
   // >>> Init EventBus <<< //
@@ -154,20 +133,34 @@ const launcher = ({ central, windowName, config }) => {
     global.__HUGO_AURA_EVENT_BUS__ = new EventBus();
 
   // >>> Init Config <<< //
-  const configManager = new ConfigManager();
-  configManager.side = "main";
-  configManager.migrateOldConfigFile();
-  configManager.ensureConfigExists();
-  const loadedConfig = configManager.loadConfig();
-  if (!global.__HUGO_AURA__.configInit) global.__HUGO_AURA__.configInit = true;
-  if (!global.__HUGO_AURA_CONFIG_MGR__)
-    global.__HUGO_AURA_CONFIG_MGR__ = configManager;
-
-  global.__HUGO_AURA_CONFIG__ = loadedConfig;
-
-  global.__HUGO_AURA_EVENT_BUS__.on("$aura.config.refreshConfig", () => {
+  if (!global.__HUGO_AURA__.configInit) {
+    const configManager = new ConfigManager();
+    configManager.side = "main";
+    configManager.migrateOldConfigFile();
+    configManager.ensureConfigExists();
     global.__HUGO_AURA_CONFIG__ = configManager.loadConfig();
-  });
+    global.__HUGO_AURA_CONFIG_MGR__ = configManager;
+    global.__HUGO_AURA__.configInit = true;
+
+    global.__HUGO_AURA_EVENT_BUS__.on("$aura.config.refreshConfig", () => {
+      const config = configManager.loadConfig();
+      if (!configManager.isConfigReadFailed) global.__HUGO_AURA_CONFIG__ = config;
+    });
+
+    const tickMs = 1000;
+    let lastTick = performance.now();
+    const timer = setInterval(() => {
+      const now = performance.now();
+      const lag = now - lastTick - tickMs;
+      lastTick = now;
+      if (lag >= tickMs) {
+        console.warn(`[HugoAura / Diag] 主进程事件循环阻塞约 ${Math.round(lag)}ms`);
+      }
+    }, tickMs);
+    timer.unref();
+    console.log("[HugoAura / Loaded] Aura is loaded!");
+  }
+  const loadedConfig = global.__HUGO_AURA_CONFIG__;
 
   // >>> Init IPC Main <<< //
   if (!global.__HUGO_AURA__.ipcInit) {
@@ -209,7 +202,7 @@ const launcher = ({ central, windowName, config }) => {
   // >>> Init Main Process Hooks <<< //
   const mainProcessHooksManager = new MainProcessHooksManager();
 
-  const _windowHooks = mainProcessHooksManager.loadHooks();
+  mainProcessHooksManager.loadHooks();
 
   // >>> Init Renderer Process Hooks <<< //
   const uiHooksManager = new RendererHooksManager();
@@ -291,6 +284,12 @@ const launcher = ({ central, windowName, config }) => {
    * @param {import("electron").BrowserWindow} browserWindow
    */
   const browserWindowCreatedListener = (_event, browserWindow) => {
+    browserWindow.on("unresponsive", () => {
+      console.warn(`[HugoAura / Diag] 窗口无响应: ${windowName} (#${browserWindow.id})`);
+    });
+    browserWindow.on("responsive", () => {
+      console.info(`[HugoAura / Diag] 窗口恢复响应: ${windowName} (#${browserWindow.id})`);
+    });
     mainProcessHooksManager.initHookForWindow(
       windowName,
       central,

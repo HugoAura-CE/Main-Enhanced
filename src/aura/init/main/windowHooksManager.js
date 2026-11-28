@@ -5,10 +5,7 @@ const path = require("path");
 
 class WindowHooksManager {
   loadHooks() {
-    if (
-      global.__HUGO_AURA__.windowHooks &&
-      Object.keys(global.__HUGO_AURA__.windowHooks).length !== 0
-    ) {
+    if (global.__HUGO_AURA__.windowHooks?.size > 0) {
       return global.__HUGO_AURA__.windowHooks;
     }
 

@@ -124,9 +124,7 @@ const __AURA_VERSION__ = "v0.3.3";
     }
     */
     // ↑ IPC Renderer 在 Preload 时无法访问, 因此无法从主进程拉取配置
-    const result = configManager.readConfig();
-    configManager.isConfigReadFailed = false;
-    return result;
+    return configManager.readConfig();
   };
 
   // >>> Init Config <<< //
