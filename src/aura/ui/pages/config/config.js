@@ -5,36 +5,36 @@ global.__HUGO_AURA_UI_REACTIVES__.config = {
   isConfigPendingWrite: false,
 };
 
-/**
+global.__HUGO_AURA_UI_FUNCTIONS__.config = {
+  /**
  * 加载密码哈希工具 (passwordHash)。
  *
  * config.js 是以 <script src="../../aura/..."> 注入渲染层的脚本 (见 injection.js),
  * 该上下文中 require 以"文档"为基准解析; 而单元测试在 Node 下以"脚本自身"为基准。
  * 两种基准互不一致, 故按候选依次尝试, 全部失败才抛错。
- */
-const loadPasswordHash = () => {
-  // 优先取 global.js 预载好的实例, 彻底绕开 require 基准差异
-  const preloaded = global.__HUGO_AURA_PASSWORD_HASH__;
-  if (preloaded && typeof preloaded.hashPassword === "function") return preloaded;
+   */
+  loadPasswordHash: () => {
+    // 优先取 global.js 预载好的实例, 彻底绕开 require 基准差异
+    const preloaded = global.__HUGO_AURA_PASSWORD_HASH__;
+    if (preloaded && typeof preloaded.hashPassword === "function") return preloaded;
 
-  const candidates = [
-    "../../aura/utils/passwordHash", // 渲染层基准 (与 injection.js 的资源前缀一致)
-    "../../../utils/passwordHash", // Node / 脚本相对基准
-  ];
-  const tried = [];
-  for (const candidate of candidates) {
-    try {
-      const mod = require(candidate);
-      if (mod && typeof mod.hashPassword === "function") return mod;
-      tried.push(`${candidate} (模块中没有 hashPassword)`);
-    } catch (err) {
-      tried.push(`${candidate} (${(err && err.message) || err})`);
+    const candidates = [
+      "../../aura/utils/passwordHash", // 渲染层基准 (与 injection.js 的资源前缀一致)
+      "../../../utils/passwordHash", // Node / 脚本相对基准
+    ];
+    const tried = [];
+    for (const candidate of candidates) {
+      try {
+        const mod = require(candidate);
+        if (mod && typeof mod.hashPassword === "function") return mod;
+        tried.push(`${candidate} (模块中没有 hashPassword)`);
+      } catch (err) {
+        tried.push(`${candidate} (${(err && err.message) || err})`);
+      }
     }
-  }
-  throw new Error(`[HugoAura] 无法加载 passwordHash 模块; 已尝试: ${tried.join("; ")}`);
-};
+    throw new Error(`[HugoAura] 无法加载 passwordHash 模块; 已尝试: ${tried.join("; ")}`);
+  },
 
-global.__HUGO_AURA_UI_FUNCTIONS__.config = {
   getDefaultHeaderEl: () => {
     const headerSelectors = [
       "index__header__16DmR2a5",
@@ -117,7 +117,9 @@ global.__HUGO_AURA_UI_FUNCTIONS__.config = {
 
     await window.__HUGO_AURA_GLOBAL__.utils.sleep(500);
 
-    window.__HUGO_AURA_LOADER__["Aura.UI.Assistant.Config"].active = false;
+    if (document.contains(auraConfigPageRoot)) {
+      window.__HUGO_AURA_LOADER__["Aura.UI.Assistant.Config"].active = false;
+    }
   },
 
   toggleSubConfig: (subPage, side) => {
@@ -231,7 +233,8 @@ global.__HUGO_AURA_UI_FUNCTIONS__.config = {
       return false;
     }
 
-    const { verifyPassword, hashPassword } = loadPasswordHash();
+    const { verifyPassword, hashPassword } =
+      global.__HUGO_AURA_UI_FUNCTIONS__.config.loadPasswordHash();
     const stored = global.__HUGO_AURA_CONFIG__.auraSettings.settingsPasswordWithSalt;
     const result = verifyPassword(userPasswdInput, stored);
 
@@ -504,7 +507,7 @@ global.__HUGO_AURA_UI_FUNCTIONS__.config = {
     showOperationsAnimation();
   };
 
-  const handleSettingsAuth = async () => {
+  const handleSettingsAuth = async (root) => {
     const isAuthEnabled =
       global.__HUGO_AURA_CONFIG__.auraSettings.settingsPasswordEnabled;
 
@@ -524,6 +527,7 @@ global.__HUGO_AURA_UI_FUNCTIONS__.config = {
       showOperationsAnimation();
     } else {
       await window.__HUGO_AURA_GLOBAL__.utils.sleep(50);
+      if (!document.contains(root)) return;
       const acsDialogAreaEl = document.getElementsByClassName(
         "aura-config-page-auth-dialog-area"
       )[0];
@@ -535,6 +539,7 @@ global.__HUGO_AURA_UI_FUNCTIONS__.config = {
         global.__HUGO_AURA_UI_FUNCTIONS__.config.verifyAuthPassword
       );
       await window.__HUGO_AURA_GLOBAL__.utils.sleep(500);
+      if (!document.contains(root)) return;
       acsDialogAreaEl.classList.remove("acp-ada-hidden");
       acpAppBarEl.classList.add("color-reverse");
     }
@@ -544,21 +549,25 @@ global.__HUGO_AURA_UI_FUNCTIONS__.config = {
     const auraConfigPageRoot = document.getElementsByClassName(
       "aura-config-page-root"
     )[0];
+    if (!auraConfigPageRoot) return;
     await window.__HUGO_AURA_GLOBAL__.utils.sleep(200);
+    if (!document.contains(auraConfigPageRoot)) return;
     auraConfigPageRoot.className = "aura-config-page-root";
 
     const defaultHeader =
       global.__HUGO_AURA_UI_FUNCTIONS__.config.getDefaultHeaderEl();
 
     await window.__HUGO_AURA_GLOBAL__.utils.sleep(500);
+    if (!document.contains(auraConfigPageRoot)) return;
     if (defaultHeader) {
       defaultHeader.style = "display: none;";
     }
     showVersionContainerAnimation();
     showHeaderAnimation();
     await window.__HUGO_AURA_GLOBAL__.utils.sleep(500);
+    if (!document.contains(auraConfigPageRoot)) return;
 
-    await handleSettingsAuth();
+    await handleSettingsAuth(auraConfigPageRoot);
   };
 
   const onMounted = () => {

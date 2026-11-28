@@ -31,10 +31,11 @@
         return resolve(currentElement);
       }
 
-      const observer = new MutationObserver((mutations) => {
+      const observer = new MutationObserver(() => {
         const element = findElement(selectors);
         if (element) {
           observer.disconnect();
+          clearTimeout(timer);
           resolve(element);
         }
       });
@@ -44,7 +45,7 @@
         subtree: true,
       });
 
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         observer.disconnect();
         reject("[HugoAura / UI / Injection] Timeout waiting for element");
       }, timeout);
@@ -56,6 +57,7 @@
     const containers = new Map();
     const observers = new Map();
     const moduleResources = new Map();
+    const pendingLoads = new Map();
     const globalScripts = new Set();
 
     const flattenTargets = (targets, parentKey = "") => {
@@ -161,127 +163,75 @@
       }
     };
 
-    const monitorParent = (moduleKey, target, _mode) => {
-      if (observers.has(moduleKey)) {
-        observers.get(moduleKey).disconnect();
-      }
-
-      const elementId = `aura-container-${moduleKey.replace(/\./g, "-")}`;
-      const observer = new MutationObserver((_mutations) => {
-        if (!document.getElementById(elementId)) {
-          let targetElement = findElement(flatModules[moduleKey].pageSelector);
-          if (
-            targetElement &&
-            flatModules[moduleKey].active &&
-            flatModules[moduleKey].revive
-          ) {
-            if (!document.getElementById(elementId)) {
-              console.log(
-                `[HugoAura / UI / Revival] Reviving module ${moduleKey}`
-              );
-              this.loadModule(moduleKey, true);
-            }
-          }
-        }
-      });
-
-      observer.observe(target.parentNode, {
-        childList: true,
-        subtree: false,
-      });
-
-      observers.set(moduleKey, observer);
-    };
-
-    const loadResources = async (resources, type, moduleKey) => {
-      if (!resources) return [];
+    const loadResources = async (resources, type, moduleKey, owned) => {
+      if (!resources) return;
 
       const resourceArray = Array.isArray(resources) ? resources : [resources];
-      const loadedResources = [];
 
       for (const resource of resourceArray) {
-        try {
-          let element;
-          if (type === "css") {
-            element = document.createElement("link");
-            element.rel = "stylesheet";
-            element.href = `../../aura/${resource}`;
-            document.head.appendChild(element);
-          } else if (type === "js") {
-            element = document.createElement("script");
-            element.src = `../../aura/${resource}`;
+        if (moduleResources.get(moduleKey) !== owned) return;
+        if (type === "css") {
+          const element = document.createElement("link");
+          element.rel = "stylesheet";
+          element.href = `../../aura/${resource}`;
+          owned.add(element);
+          document.head.appendChild(element);
+        } else {
+          const element = document.createElement("script");
+          element.src = `../../aura/${resource}`;
+          owned.add(element);
+          await new Promise((resolve, reject) => {
+            element.onload = resolve;
+            element.onerror = () => reject(new Error(`Failed to load ${resource}`));
             document.body.appendChild(element);
-            await new Promise((resolve, reject) => {
-              element.onload = resolve;
-              element.onerror = reject;
-            });
-          }
-
-          if (element) {
-            loadedResources.push(element);
-            console.log(
-              `[HugoAura / UI / ${moduleKey}] Loaded ${type}: ${resource}`
-            );
-          }
-        } catch (err) {
-          console.error(
-            `[HugoAura / UI / Error] Failed to load ${type} ${resource} for ${moduleKey}:`,
-            err
-          );
+          });
         }
+        console.log(`[HugoAura / UI / ${moduleKey}] Loaded ${type}: ${resource}`);
       }
-
-      return loadedResources;
     };
 
     const loader = {
       async loadModule(moduleKey, isRevive = false) {
-        if (!flatModules[moduleKey]?.active) return;
+        const config = flatModules[moduleKey];
+        const previous = containers.get(moduleKey);
+        if (!config?.active || pendingLoads.has(moduleKey) ||
+            (previous && document.contains(previous))) return;
+
+        const token = {};
+        pendingLoads.set(moduleKey, token);
+        const isCurrent = () => pendingLoads.get(moduleKey) === token && config.active;
+        let checkMount;
 
         try {
-          const config = flatModules[moduleKey];
-          const target = await waitForElement(config.pageSelector);
           const elementId = `aura-container-${moduleKey.replace(/\./g, "-")}`;
-
-          if (document.getElementById(elementId)) {
-            console.log(
-              `[HugoAura / UI / Warning] Module ${moduleKey} already loaded, skipping`
-            );
-            return;
-          }
-
           const container = document.createElement("div");
           container.id = elementId;
-          containers.set(moduleKey, container);
-
-          const resources = new Set();
+          const resources = (isRevive && moduleResources.get(moduleKey)) || new Set();
           moduleResources.set(moduleKey, resources);
 
           if (config.pageCSS && !isRevive) {
-            const cssResources = await loadResources(
-              config.pageCSS,
-              "css",
-              moduleKey
-            );
-            cssResources.forEach((resource) => resources.add(resource));
+            await loadResources(config.pageCSS, "css", moduleKey, resources);
           }
+          if (!isCurrent()) return;
 
-          const html = await fetch(`../../aura/${config.pageURI}`).then((r) =>
-            r.text()
-          );
-          container.innerHTML = html;
+          const response = await fetch(`../../aura/${config.pageURI}`);
+          if (!response.ok) throw new Error(`HTTP ${response.status} loading ${config.pageURI}`);
+          container.innerHTML = await response.text();
+          if (!isCurrent()) return;
 
+          // Navigation can replace the host while the resources are loading.
+          let target = await waitForElement(config.pageSelector);
+          while (isCurrent() && !document.contains(target)) {
+            target = await waitForElement(config.pageSelector);
+          }
+          if (!isCurrent()) return;
+          containers.set(moduleKey, container);
           insertElement(target, container, config.selectorMode);
-          monitorParent(moduleKey, target, container, config.selectorMode);
 
           if (config.pageScript && !isRevive) {
-            const jsResources = await loadResources(
-              config.pageScript,
-              "js",
-              moduleKey
-            );
-            jsResources.forEach((resource) => resources.add(resource));
+            await loadResources(config.pageScript, "js", moduleKey, resources);
           }
+          if (!isCurrent()) return;
 
           if (isRevive) {
             const onReviveEvent = new CustomEvent(
@@ -290,15 +240,18 @@
             document.dispatchEvent(onReviveEvent);
           }
 
-          const observer = new MutationObserver(() => {
-            if (
-              !document.contains(container) &&
-              flatModules[moduleKey].active &&
-              flatModules[moduleKey].revive
-            ) {
+          checkMount = () => {
+            if (document.contains(container) || !config.active || pendingLoads.has(moduleKey)) return;
+            if (config.revive) {
               this.loadModule(moduleKey, true);
+            } else {
+              config.active = false;
+              this.unloadModule(moduleKey);
             }
-          });
+          };
+
+          observers.get(moduleKey)?.disconnect();
+          const observer = new MutationObserver(checkMount);
 
           observer.observe(document.body, {
             childList: true,
@@ -307,14 +260,23 @@
 
           observers.set(moduleKey, observer);
         } catch (err) {
+          if (!isCurrent()) return;
           console.error(
             `[HugoAura / UI / Error] Failed to load module ${moduleKey}:`,
             err
           );
+          config.active = false;
+          this.unloadModule(moduleKey);
+        } finally {
+          if (pendingLoads.get(moduleKey) === token) {
+            pendingLoads.delete(moduleKey);
+            checkMount?.();
+          }
         }
       },
 
       unloadModule(moduleKey) {
+        pendingLoads.delete(moduleKey);
         const container = containers.get(moduleKey);
         const observer = observers.get(moduleKey);
         const resources = moduleResources.get(moduleKey);
