@@ -5,7 +5,7 @@
     settingsRenderer,
   } = require("../../aura/ui/composables/settingsRenderer");
   const { auraSettings } = require(`${pathBase}/aura`);
-  const { debugSettings } = require(`${pathBase}/debug`);
+  const { debugSettings, showTelemetryDeviceId } = require(`${pathBase}/debug`);
   const { initAboutSubPage } = require(`${pathBase}/about`);
   const { initAuditSubPage } = require(`${pathBase}/auditLog`);
 
@@ -17,6 +17,7 @@
   const initDebugSubPage = () => {
     const debugSubPageEl = document.getElementById("debug-subpage");
     settingsRenderer(debugSubPageEl, debugSettings);
+    void showTelemetryDeviceId(debugSubPageEl);
   };
 
   const onMounted = () => {

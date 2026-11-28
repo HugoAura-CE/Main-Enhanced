@@ -4,8 +4,7 @@
  * 指令审计日志可视化 (Audit Log Viewer)
  *
  * 渲染层实现:
- *   - 统计摘要卡片: 总记录 / 已捕获 / 已拦截 / 未识别 / 窥屏 / 关机 / 锁屏
- *   - 日志表格: 时间 / 来源 / 通道 / 指令 / 动作 / 数据, 点击行展开完整 JSON
+ *   - 完整滚动事件列表, 点选事件滑出详情抽屉
  *   - 过滤: 关键字 (URL/来源/动作/通道) + 动作类型 + 通道 + 「仅未识别」
  *   - 刷新 / 清空 / 复制全部 / 下载 JSONL
  *   - 实时推送: 监听主进程 $aura.audit.onLog 事件即时更新
@@ -28,6 +27,7 @@ const state = {
   filterChannel: "all",
   onlyUnknown: false,
   listenerInstalled: false,
+  selectedEntry: null,
 };
 
 // 解锁方式中文名 (unlockAudit 记录的 method 字段)
@@ -435,19 +435,10 @@ const statsHtml = (stats) =>
     )
     .join("");
 
-/** 表格空状态 */
 const emptyStateHtml = () => `
-  <tr class="aura-audit-empty-row">
-    <td colspan="6">
       <div class="aura-audit-empty">
-        <div class="aura-audit-empty-ico">◍</div>
-        <div class="aura-audit-empty-title">暂无审计记录</div>
-        <div class="aura-audit-empty-desc">
-          云端下发指令或检测到窥屏事件后会自动出现在这里
-        </div>
-      </div>
-    </td>
-  </tr>`;
+        <div class="aura-audit-empty-title">没有匹配的记录</div>
+      </div>`;
 
 /**
  * 详情弹窗里的元信息 (键值两栏, 纯函数)。
@@ -476,8 +467,7 @@ const detailMetaHtml = (entry) =>
 /**
  * 详情弹窗 (纯函数, 渲染与预览页共用)。
  *
- * 为什么是弹窗: 管家窗口固定 880x600 且不可拉伸, 行内展开会把表格撑得
- * 忽高忽低、一屏看不全 —— 弹窗独立滚动, 表格始终保持一行一条的节奏。
+ * 放大详情弹窗复用当前事件, 推送新记录时不改变已打开的内容。
  *
  * @param {any} entry
  * @returns {string} 覆盖全屏的模态框 HTML
@@ -504,65 +494,45 @@ const detailModalHtml = (entry) => `
       </div>
     </div>`;
 
-/** 单条记录的主行 */
-const rowHtml = (entry, key) => {
+const rowHtml = (entry, index, selected = false) => {
   const meta = actionMeta(entry);
-  const unknown = isUnknownCommand(entry);
-  const sev = severityOf(entry);
-  const channelText = entry.channel || entry._logType || "-";
-  const host = entry.source || "-";
   const cmd = commandPartsOf(entry);
-  const dur = formatDuration(entry.durationMs);
-
+  const channel = entry.channel || entry._logType || "-";
   return `
-      <tr class="aura-audit-row" data-sev="${sev}" data-key="${escapeHtml(key)}">
-        <td class="aura-audit-td-time">${escapeHtml(formatTime(entry.ts))}</td>
-        <td class="aura-audit-td-source">
-          <span class="aura-audit-chan" title="${escapeHtml(channelText)}">${escapeHtml(
-            channelText
-          )}</span>
-          <span class="aura-audit-host" title="${escapeHtml(host)}">${escapeHtml(
-            host
-          )}</span>
-        </td>
-        <td class="aura-audit-td-cmd">
-          <span class="aura-audit-cmd-name" title="${escapeHtml(cmd.label)}">${escapeHtml(
-            cmd.label
-          )}${
-            unknown
-              ? '<span class="aura-audit-flag" title="指令表未收录, 可能是新的云端下发行为">未识别</span>'
-              : ""
-          }</span>
-          ${
-            cmd.raw
-              ? `<code class="aura-audit-cmd" title="${escapeHtml(cmd.raw)}">${escapeHtml(
-                  cmd.raw
-                )}</code>`
-              : ""
-          }
-        </td>
-        <td class="aura-audit-td-action">
-          <span class="aura-audit-pill" data-tone="${meta.cls}">${escapeHtml(
-            meta.text
-          )}</span>
-        </td>
-        <td class="aura-audit-td-dur" title="处理耗时${dur === "—" ? " (无耗时数据)" : ""}">${dur}</td>
-        <td class="aura-audit-td-op">
-          <button
-            type="button"
-            class="aura-audit-btn aura-audit-btn-sm aura-audit-detail-btn"
-            data-detail="${escapeHtml(key)}"
-            title="查看这条记录的完整 JSON"
-          >详情</button>
-        </td>
-      </tr>`;
+    <button type="button" class="aura-audit-event" data-index="${escapeHtml(index)}"
+      aria-pressed="${selected}" aria-controls="auditDetail">
+      <span class="aura-audit-event-summary">
+        <span class="aura-audit-event-name" title="${escapeHtml(cmd.label)}">${escapeHtml(cmd.label)}</span>
+        <span class="aura-audit-event-meta" title="${escapeHtml(formatTime(entry.ts))} · ${escapeHtml(channel)}">${escapeHtml(shortTime(entry.ts))} · ${escapeHtml(channel)}</span>
+      </span>
+      <span class="aura-audit-event-badges">
+        ${isUnknownCommand(entry) ? '<span class="aura-audit-pill" data-tone="warning">未知</span>' :
+        `<span class="aura-audit-pill" data-tone="${meta.cls}">${escapeHtml(meta.text)}</span>`}
+      </span>
+    </button>`;
+};
+
+const shortTime = (ts) => formatTime(ts).replace(/^\d{4}-\d{2}-\d{2} /, "");
+
+const detailPaneHtml = (entry) => {
+  if (!entry) return '<p class="aura-audit-detail-empty">有匹配的记录时，详情会显示在这里。</p>';
+  const cmd = commandPartsOf(entry);
+  const action = actionMeta(entry);
+  return `
+    <h4 class="aura-audit-detail-name">${escapeHtml(cmd.label)}</h4>
+    <div class="aura-audit-detail-meta">
+      <div class="aura-audit-meta-row"><span class="aura-audit-meta-key">事件时间</span><span class="aura-audit-meta-val" title="${escapeHtml(formatTime(entry.ts))}">${escapeHtml(shortTime(entry.ts))}</span></div>
+      <div class="aura-audit-meta-row"><span class="aura-audit-meta-key">来源通道</span><span class="aura-audit-meta-val">${escapeHtml(entry.channel || entry._logType || "-")}</span></div>
+      <div class="aura-audit-meta-row"><span class="aura-audit-meta-key">处理结果</span><span class="aura-audit-meta-val"><span class="aura-audit-pill" data-tone="${action.cls}">${escapeHtml(action.text)}</span></span></div>
+    </div>
+    <pre class="aura-audit-json" tabindex="0" aria-label="记录原始 JSON">${highlightJson(entry)}</pre>`;
 };
 
 const renderEntries = () => {
   const filtered = state.entries.filter(matchesFilter);
-  renderStats(filtered, state.entries);
-  renderTable(filtered);
+  renderEventList(filtered);
   renderFooter(filtered);
+  document.getElementById("auditEventCount").textContent = filtered.length.toLocaleString("zh-CN");
 };
 
 /** 统计口径 (纯函数, 供渲染与预览共用) */
@@ -619,33 +589,53 @@ const buildStats = (filtered, all) => {
 };
 
 /** 渲染统计条 */
-const renderStats = (filtered, all) => {
-  const container = document.getElementById("auditStatsContainer");
-  if (!container) return;
-  container.innerHTML = statsHtml(buildStats(filtered, all));
-};
-
 /** 行唯一键 (同一时刻可能有多条, 用序号兜底) */
 const entryKey = (entry) =>
   `${entry.ts || ""}|${entry.source || ""}|${entry.key || entry.url || ""}|${
     entry.action || ""
   }`;
 
-const renderTable = (filtered) => {
-  const tbody = document.getElementById("auditTableBody");
-  if (!tbody) return;
-
-  if (filtered.length === 0) {
-    tbody.innerHTML = emptyStateHtml();
-    return;
-  }
-
-  // 行 key 必须基于"在 state.entries 中的下标" —— 用筛选后的下标会导致
-  // 筛选状态下「复制 JSON」取到另一条记录
+const renderEventList = (filtered) => {
+  const list = document.getElementById("auditEventList");
+  if (!list) return;
+  if (!filtered.includes(state.selectedEntry)) state.selectedEntry = null;
+  const scrollTop = list.scrollTop;
+  const visibleRow = scrollTop > 0 && Array.from(list.children).find(
+    (row) => row.getBoundingClientRect().bottom > list.getBoundingClientRect().top
+  );
+  const anchorEntry = visibleRow && visibleRow.auditEntry;
+  const anchorTop = visibleRow && visibleRow.getBoundingClientRect().top;
+  const focused = list.contains(document.activeElement);
   const indexInState = new Map(state.entries.map((item, index) => [item, index]));
-  tbody.innerHTML = filtered
-    .map((entry) => rowHtml(entry, `${entryKey(entry)}|${indexInState.get(entry)}`))
-    .join("");
+  list.innerHTML = filtered.map((entry) => rowHtml(
+    entry, indexInState.get(entry), entry === state.selectedEntry
+  )).join("") || emptyStateHtml();
+  Array.from(list.children).forEach((row, index) => { row.auditEntry = filtered[index]; });
+  const anchorIndex = filtered.indexOf(anchorEntry);
+  list.scrollTop = scrollTop;
+  if (anchorIndex >= 0) {
+    list.scrollTop += list.children[anchorIndex].getBoundingClientRect().top - anchorTop;
+  }
+  if (focused) list.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+  renderDetailPane();
+};
+
+const renderDetailPane = () => {
+  const detail = document.getElementById("auditDetailBody");
+  const pane = document.getElementById("auditDetail");
+  if (!detail || !pane) return;
+  const open = !!state.selectedEntry;
+  if (!open && pane.contains(document.activeElement)) {
+    document.getElementById("auditEventList").focus({ preventScroll: true });
+  }
+  pane.parentElement.classList.toggle("is-detail-open", open);
+  pane.setAttribute("aria-hidden", String(!open));
+  pane.querySelectorAll("button").forEach((button) => { button.tabIndex = open ? 0 : -1; });
+  if (!detail || (detail.innerHTML && detail.renderedEntry === state.selectedEntry)) return;
+  detail.renderedEntry = state.selectedEntry;
+  detail.innerHTML = detailPaneHtml(state.selectedEntry);
+  detail.scrollTop = 0;
+  document.getElementById("auditDetailActions").hidden = !state.selectedEntry;
 };
 
 /** 底部计数 */
@@ -676,7 +666,12 @@ const loadLogs = async () => {
       const tb = new Date(b.ts).getTime() || 0;
       return tb - ta;
     });
+    const selectedKey = state.selectedEntry && entryKey(state.selectedEntry);
     state.entries = merged.slice(0, MAX_IN_MEMORY);
+    if (selectedKey) {
+      const matches = state.entries.filter((entry) => entryKey(entry) === selectedKey);
+      state.selectedEntry = matches.length === 1 ? matches[0] : null;
+    }
     renderEntries();
   } catch (err) {
     console.error("[HugoAura / Audit / Error] Failed to invoke getLogs:", err);
@@ -797,55 +792,20 @@ const installListener = () => {
 const auditPageTemplate = () => `
     <div class="aura-settings-form aura-audit-form">
       <header class="aura-audit-hero">
-        <div class="aura-audit-hero-text">
-          <h3 class="aura-audit-hero-title">
-            指令审计
-            <span class="aura-audit-hero-live" title="采集运行中"></span>
-          </h3>
-          <p class="aura-audit-hero-desc">
-            实时记录云端下发的全部指令 (含所有 WebSocket 通道) 与窥屏检测事件, 点击任意一行展开完整记录。
-          </p>
+        <div class="aura-audit-heading">
+          <div class="aura-audit-hero-text">
+            <h3 class="aura-audit-hero-title">指令审计</h3>
+            <p class="aura-audit-hero-desc">查看管家的云端指令和本地事件。</p>
+          </div>
+          <span class="aura-audit-live" id="auditLiveStatus" hidden><i aria-hidden="true"></i>采集中</span>
         </div>
         <div class="aura-audit-hero-actions">
-          <button
-            id="auditRefreshBtn"
-            type="button"
-            class="aura-audit-icon-btn"
-            title="刷新 (重新读取日志)"
-          >
-            <svg class="aura-audit-btn-svg" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46C19.54 15.03 20 13.57 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74C4.46 8.97 4 10.43 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/>
-            </svg>
-          </button>
-          <button
-            id="auditDownloadBtn"
-            type="button"
-            class="aura-audit-icon-btn"
-            title="导出 JSONL 文件"
-          >
-            <svg class="aura-audit-btn-svg" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
-            </svg>
-          </button>
-          <button
-            id="auditClearBtn"
-            type="button"
-            class="aura-audit-icon-btn aura-audit-icon-btn-danger"
-            title="清空全部审计日志"
-          >
-            <svg class="aura-audit-btn-svg" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
-            </svg>
-          </button>
+          <button id="auditRefreshBtn" type="button" class="aura-audit-btn">↻ 刷新</button>
+          <button id="auditSettingsBtn" type="button" class="aura-audit-btn" aria-controls="auditSettingsPanel" aria-expanded="false">采集设置</button>
+          <button id="auditDownloadBtn" type="button" class="aura-audit-btn aura-about-btn-accent">↓ 导出 JSONL</button>
         </div>
       </header>
-      <section id="auditStatsContainer" class="aura-audit-stats"></section>
-      <details class="aura-audit-settings">
-        <summary class="aura-audit-settings-summary">
-          <span class="aura-audit-settings-caret"></span>
-          <span class="aura-audit-settings-title">采集设置</span>
-          <span class="aura-audit-settings-sub">全量记录 · 全通道采集 · 出站响应 · 解锁事件 · 保留天数</span>
-        </summary>
+      <section id="auditSettingsPanel" class="aura-audit-settings" hidden>
         <div class="aura-audit-settings-body">
       <div class="aura-settings-entry">
         <div class="aura-settings-entry-info-container">
@@ -929,7 +889,7 @@ const auditPageTemplate = () => `
         </div>
       </div>
         </div>
-      </details>
+      </section>
       <section class="aura-audit-panel">
         <div class="aura-audit-filters">
           <div class="aura-audit-search" id="auditSearchBox">
@@ -941,7 +901,8 @@ const auditPageTemplate = () => `
             <input
               id="auditSearchInput"
               type="text"
-              placeholder="搜索指令 / 通道 / 来源 / traceId"
+              placeholder="搜索指令、通道或 Trace ID"
+              aria-label="搜索指令、通道或 Trace ID"
               autocomplete="off"
             />
             <button
@@ -952,9 +913,6 @@ const auditPageTemplate = () => `
               hidden
             >✕</button>
           </div>
-          <button type="button" class="aura-audit-btn aura-audit-search-go" id="auditSearchGo" title="执行搜索">
-            搜索
-          </button>
           <select id="auditTypeFilter" class="aura-audit-select" title="按动作筛选">
             <option value="all">全部动作</option>
             <option value="captured">已捕获</option>
@@ -969,31 +927,31 @@ const auditPageTemplate = () => `
           <select id="auditChannelFilter" class="aura-audit-select" title="按通道筛选">
             <option value="all">全部通道</option>
           </select>
-          <label class="aura-audit-chip" for="auditOnlyUnknownSwitch" title="只看指令表未收录的未知指令">
-            <input type="checkbox" id="auditOnlyUnknownSwitch" class="aura-audit-chip-input"/>
-            <span class="aura-audit-chip-dot"></span>仅未识别
+          <label class="aura-audit-unknown" for="auditOnlyUnknownSwitch" title="只看指令表未收录的未知指令">
+            <input type="checkbox" id="auditOnlyUnknownSwitch"/>仅未知
           </label>
         </div>
-        <div class="aura-audit-table-wrap">
-          <table class="aura-audit-table">
-            <thead>
-              <tr>
-                <th style="width: 15%">时间</th>
-                <th style="width: 20%">来源 / 通道</th>
-                <th style="width: 31%">指令</th>
-                <th style="width: 14%">动作</th>
-                <th style="width: 11%">耗时</th>
-                <th style="width: 9%">操作</th>
-              </tr>
-            </thead>
-            <tbody id="auditTableBody"></tbody>
-          </table>
+        <div class="aura-audit-split">
+          <section class="aura-audit-events" aria-labelledby="auditEventsHeading">
+            <div class="aura-audit-pane-head"><h4 id="auditEventsHeading">事件 <span id="auditEventCount">0</span></h4><span class="aura-audit-list-hint">点击事件查看详情</span></div>
+            <div id="auditEventList" class="aura-audit-pane-scroll" tabindex="0" aria-label="审计事件列表"></div>
+          </section>
+          <section id="auditDetail" class="aura-audit-detail" aria-labelledby="auditDetailHeading" aria-hidden="true">
+            <div class="aura-audit-pane-head">
+              <h4 id="auditDetailHeading">事件详情</h4>
+              <span id="auditDetailActions" hidden>
+                <button type="button" class="aura-audit-btn aura-audit-btn-sm" id="auditDetailCopy">复制 JSON</button>
+              </span>
+              <button type="button" class="aura-audit-detail-close" id="auditDetailClose" aria-label="关闭事件详情" title="关闭详情（Esc）" tabindex="-1">×</button>
+            </div>
+            <div id="auditDetailBody" class="aura-audit-pane-scroll"></div>
+          </section>
         </div>
         <div class="aura-audit-panel-foot">
           <span id="auditCountHint" class="aura-audit-count">共 0 条</span>
-          <span class="aura-audit-logpath" title="审计日志文件位置">
-            &lt;HugoAura 数据目录&gt;/logs/cloudCommandAudit.log · screenPeekAudit.log
-          </span>
+          <div class="aura-audit-footer-actions">
+            <button id="auditClearBtn" type="button" class="aura-audit-btn aura-audit-clear-btn">清空日志</button>
+          </div>
         </div>
       </section>
     </div>`;
@@ -1017,7 +975,30 @@ const initAuditSubPage = () => {
   const httpSwitch = document.getElementById("auditHttpSwitch");
   const unlockSwitch = document.getElementById("auditUnlockSwitch");
   const retentionInput = document.getElementById("auditRetentionDays");
-  const tableBody = document.getElementById("auditTableBody");
+  const eventList = document.getElementById("auditEventList");
+  const settingsButton = document.getElementById("auditSettingsBtn");
+  const settingsPanel = document.getElementById("auditSettingsPanel");
+  const liveStatus = document.getElementById("auditLiveStatus");
+  const closeDetail = () => {
+    state.selectedEntry = null;
+    const selected = eventList.querySelector('[aria-pressed="true"]');
+    if (selected) {
+      selected.setAttribute("aria-pressed", "false");
+      selected.focus({ preventScroll: true });
+    }
+    renderDetailPane();
+  };
+  document.getElementById("auditDetailClose").addEventListener("click", closeDetail);
+  rootEl.onkeydown = (e) => {
+    if (e.key === "Escape" && state.selectedEntry && !document.querySelector(".aura-audit-modal")) {
+      closeDetail();
+      e.stopPropagation();
+    }
+  };
+  settingsButton.addEventListener("click", () => {
+    settingsPanel.hidden = !settingsPanel.hidden;
+    settingsButton.setAttribute("aria-expanded", String(!settingsPanel.hidden));
+  });
 
   /** 依据当前记录重建通道下拉项 (保留已选通道) */
   const populateChannelFilter = () => {
@@ -1056,6 +1037,7 @@ const initAuditSubPage = () => {
     unlockSwitch.checked = !!(
       auraSettings.unlockAudit && auraSettings.unlockAudit.enabled
     );
+    liveStatus.hidden = !logAllSwitch.checked && !unlockSwitch.checked;
   };
 
   // 保存审计配置 (全量记录 + 解锁事件记录 + 保留天数)
@@ -1078,6 +1060,7 @@ const initAuditSubPage = () => {
       if (auraSettings.unlockAudit) {
         auraSettings.unlockAudit.enabled = unlockSwitch.checked;
       }
+      liveStatus.hidden = !logAllSwitch.checked && !unlockSwitch.checked;
       if (global.__HUGO_AURA_CONFIG_MGR__) {
         global.__HUGO_AURA_CONFIG_MGR__.writeConfig(global.__HUGO_AURA_CONFIG__);
       }
@@ -1086,9 +1069,8 @@ const initAuditSubPage = () => {
     }
   };
 
-  // 搜索: 输入即时过滤; 放大镜是真实按钮 (点击聚焦并全选); ✕ 一键清空
+  // 输入即时过滤，✕ 一键清空。
   const searchBox = document.getElementById("auditSearchBox");
-  const searchGo = document.getElementById("auditSearchGo");
   const searchClear = document.getElementById("auditSearchClear");
 
   const applySearch = () => {
@@ -1107,13 +1089,6 @@ const initAuditSubPage = () => {
       searchInput.blur();
     }
   });
-  // 「搜索」按钮: 过滤本身是输入即时的, 按钮给一次显式确认
-  if (searchGo) {
-    searchGo.addEventListener("click", () => {
-      applySearch();
-      searchInput.blur();
-    });
-  }
   if (searchClear) {
     searchClear.addEventListener("click", () => {
       searchInput.value = "";
@@ -1132,8 +1107,6 @@ const initAuditSubPage = () => {
   onlyUnknownSwitch.addEventListener("change", (e) => {
     state.onlyUnknown = e.target.checked;
     // 用类名而不是 :has() —— 管家 Electron 版本未知, 避免选择器兼容问题
-    const chip = e.target.closest(".aura-audit-chip");
-    if (chip) chip.classList.toggle("is-on", e.target.checked);
     renderEntries();
   });
   refreshBtn.addEventListener("click", async () => {
@@ -1150,19 +1123,27 @@ const initAuditSubPage = () => {
   unlockSwitch.addEventListener("change", saveAuditControls);
   retentionInput.addEventListener("change", saveAuditControls);
 
-  // 「详情」按钮: 打开弹出框看完整 JSON
-  if (tableBody) {
-    tableBody.addEventListener("click", (e) => {
-      const btn = e.target.closest(".aura-audit-detail-btn");
-      if (!btn) return;
-      const key = btn.getAttribute("data-detail");
-      const entry = state.entries.find(
-        (item, index) => `${entryKey(item)}|${index}` === key
-      );
-      if (!entry) return;
-      openDetailModal(entry);
-    });
-  }
+  eventList.addEventListener("click", (e) => {
+    const button = e.target.closest(".aura-audit-event");
+    if (!button) return;
+    const entry = state.entries[Number(button.dataset.index)];
+    if (!entry) return;
+    state.selectedEntry = entry;
+    eventList.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
+    button.setAttribute("aria-pressed", "true");
+    renderDetailPane();
+    document.getElementById("auditDetailClose").focus({ preventScroll: true });
+  });
+  document.getElementById("auditDetailCopy").addEventListener("click", async () => {
+    if (!state.selectedEntry) return;
+    const ok = await copyText(JSON.stringify(state.selectedEntry, null, 2));
+    window.alert(ok ? "已复制该条记录 (JSON)。" : "复制失败。");
+  });
+  eventList.addEventListener("dblclick", (e) => {
+    if (!e.target.closest(".aura-audit-event")) return;
+    if (state.selectedEntry) openDetailModal(state.selectedEntry);
+  });
+  renderEntries();
 
   initAuditControls();
   installListener();
@@ -1175,8 +1156,7 @@ const initAuditSubPage = () => {
 
 // >>> 详情弹窗 (Modal) <<< //
 //
-// 为什么不用行内展开: 窗口固定 880x600 且不可拉伸, 行内展开会把表格撑得
-// 忽高忽低、一屏看不全。弹窗独立滚动, 关掉后表格原样不动。
+// 「放大」保留全尺寸 JSON 阅读区。
 
 let detailOverlay = null;
 let detailKeyHandler = null;
@@ -1200,7 +1180,7 @@ const openDetailModal = (entry) => {
 
   // 点遮罩关闭
   overlay.addEventListener("click", (e) => {
-    if (e.target === overlay) closeDetailModal();
+    if (e.target === overlay.firstElementChild) closeDetailModal();
   });
   // Esc 关闭
   detailKeyHandler = (e) => {
@@ -1241,6 +1221,7 @@ module.exports = {
   statsHtml,
   buildStats,
   rowHtml,
+  detailPaneHtml,
   detailModalHtml,
   emptyStateHtml,
   highlightJson,

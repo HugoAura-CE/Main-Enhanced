@@ -69,56 +69,11 @@ const contributorHtml = (c) => `
           <span class="aura-about-avatar-fallback">${escapeAboutHtml(
             String(c.name).slice(0, 1).toUpperCase()
           )}</span>
-          <img
-            src="${escapeAboutHtml(c.avatar)}"
-            alt="${escapeAboutHtml(c.name)}"
-            loading="lazy"
-            onerror="this.style.display='none';this.previousElementSibling.style.display='flex'"
-          />
         </span>
       </a>
     `;
 
-const buildContributorsHtml = (list) => list.map(contributorHtml).join("");
-
-/** 功能清单 (与项目 README 保持一致) */
-const FEATURES = [
-  { done: true, text: "修改希沃管家密码认证组件 (自定义密码 / 解除密码 / 重设认证方式)" },
-  { done: true, text: "阻止希沃管家前端 Audit 上报行为" },
-  { done: true, text: "屏蔽屏幕锁 / 自定义屏幕锁行为" },
-  { done: true, text: "禁用屏幕保护" },
-  { done: true, text: "禁止希沃管家自动更新" },
-  { done: true, text: "阻止远程关机" },
-  { done: true, text: "阻止远程锁屏" },
-  { done: true, text: "禁止开机自动锁屏 (开机后 30 秒窗口期, 本地+云端双路径)" },
-  { done: true, text: "指令审计 (全通道云端指令留痕 / 未知指令高亮 / 导出 JSONL)" },
-  { done: false, text: "Aura 代理层服务 (篡改上报数据 / 欺骗冰冻状态)" },
-  { done: false, text: "窥屏提醒 (检测方式在部分环境无法识别窥屏进程, 当前版本已停用)" },
-  { done: true, text: "插件功能 (本地导入 / 主进程与界面插件 / 插件管理页)" },
-];
-
-const buildFeaturesHtml = () =>
-  FEATURES.map(
-    (f) => `
-      <div class="aura-about-feature ${f.done ? "aura-about-feature-done" : "aura-about-feature-todo"}">
-        <span class="aura-about-feature-mark">${f.done ? "✓" : "○"}</span>
-        <span class="aura-about-feature-text">${escapeAboutHtml(f.text)}</span>
-      </div>`
-  ).join("");
-
-/** 社群与链接 */
-const ABOUT_LINKS = [
-  ["文档与安装教程", "https://hugoaura.pages.dev/"],
-  ["反馈 / Issues", "https://github.com/blingbling-bow/HugoAura-Enhanced/issues"],
-  ["Telegram 群组", "https://t.me/HugoAura_Chat"],
-  ["Telegram 频道", "https://t.me/HugoAuraEn"],
-];
-
-const buildLinksHtml = () =>
-  ABOUT_LINKS.map(
-    ([name, url]) =>
-      `<a class="aura-about-link" href="${escapeAboutHtml(url)}" target="_blank">${escapeAboutHtml(name)}</a>`
-  ).join("");
+const buildContributorsHtml = (list) => list.slice(0, 5).map(contributorHtml).join("");
 
 /** 有缓存 (24 小时内) 用缓存 */
 const readContributorsCache = () => {
@@ -165,15 +120,6 @@ const fetchContributors = async () => {
 const initialContributors = readContributorsCache() || CONTRIBUTORS_FALLBACK;
 
 /** 版本信息磁贴 (复用审计页统计卡样式) */
-const buildVersionTile = (label, value, sev) => `
-      <div class="aura-audit-stat" data-sev="${sev}">
-        <div class="aura-audit-stat-head">
-          <span class="aura-audit-stat-label">${escapeAboutHtml(label)}</span>
-          <span class="aura-audit-stat-dot"></span>
-        </div>
-        <div class="aura-audit-stat-value aura-about-ver">${escapeAboutHtml(value)}</div>
-      </div>`;
-
 const escapeAboutHtml = (value) => {
   if (value === null || value === undefined) return "";
   return String(value)
@@ -185,111 +131,62 @@ const escapeAboutHtml = (value) => {
 
 const buildAboutHtml = () => {
   const versions = getEnvVersions();
+  const runtime = [
+    ["HugoAura", versions.aura],
+    ["Electron", `v${versions.electron}`],
+    ["Node.js", `v${versions.node}`],
+  ];
   return `
     <div class="aura-settings-form aura-about-form">
       <header class="aura-about-hero">
         <div class="aura-about-brand">
           <span class="aura-about-logo">
-            <img
-              class="aura-about-logo-img"
-              src="../../aura/ui/static/aura.svg"
-              alt=""
-              onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex'"
-            />
-            <span class="aura-about-logo-fallback" style="display: none">H</span>
+            <img class="aura-about-logo-img" src="../../aura/ui/static/aura.svg" alt=""
+              onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex'" />
+            <span class="aura-about-logo-fallback">H</span>
           </span>
           <div class="aura-about-brand-text">
-            <p class="aura-about-name">HugoAura <span>Enhanced</span></p>
-            <p class="aura-about-tagline">
-              面向希沃管家 (SeewoServiceAssistant) 的注入式增强方案,
-              旨在探索与学习 Electron 应用的可扩展性
-            </p>
+            <h3 class="aura-about-name">HugoAura <span>Enhanced</span></h3>
+            <p class="aura-about-tagline">面向希沃管家的社区增强项目，探索 Electron 应用的可扩展性。</p>
           </div>
         </div>
         <span class="aura-about-version">${escapeAboutHtml(versions.aura)}</span>
       </header>
-
-      <section class="aura-audit-stats aura-about-stats">
-        ${buildVersionTile("HugoAura", versions.aura, "primary")}
-        ${buildVersionTile("Electron", `v${versions.electron}`, "info")}
-        ${buildVersionTile("Node.js", `v${versions.node}`, "secondary")}
-      </section>
-
-      <section class="aura-audit-panel">
-        <div class="aura-about-row">
-          <div class="aura-about-row-text">
-            <p class="aura-about-row-title">版本更新</p>
-            <p class="aura-about-row-desc" id="auraUpdateStatus">
-              点击「检查更新」, 查询 GitHub Releases 是否已有新版本。
-            </p>
+      <div class="aura-about-grid">
+        <section class="aura-audit-panel aura-about-tile">
+          <h4 class="aura-about-panel-title">版本与运行环境</h4>
+          <dl class="aura-about-runtime">
+            ${runtime.map(([name, value]) => `<div><dt>${name}</dt><dd>${escapeAboutHtml(value)}</dd></div>`).join("")}
+          </dl>
+          <div class="aura-about-actions">
+            <button id="auraUpdateCheckBtn" type="button" class="aura-audit-btn aura-about-btn-accent">↻ 检查更新</button>
+            <button id="auraUpdateOpenBtn" type="button" class="aura-audit-btn" style="display: none">前往下载</button>
           </div>
-          <div class="aura-about-row-actions">
-            <button id="auraUpdateCheckBtn" type="button" class="aura-audit-btn">
-              检查更新
-            </button>
-            <button
-              id="auraUpdateOpenBtn"
-              type="button"
-              class="aura-audit-btn aura-about-btn-accent"
-              style="display: none"
-            >前往下载</button>
+          <p class="aura-about-row-desc" id="auraUpdateStatus" role="status"></p>
+        </section>
+        <section class="aura-audit-panel aura-about-tile">
+          <h4 class="aura-about-panel-title">项目与社区</h4>
+          <div class="aura-about-actions">
+            <a class="aura-audit-btn" href="${REPO_URL}" target="_blank">GitHub 仓库 ↗</a>
+            <a class="aura-audit-btn" href="${REPO_URL}/issues" target="_blank">问题反馈 ↗</a>
           </div>
-        </div>
+          <div class="aura-about-people">
+            <div class="aura-about-contributors" id="auraAboutContributors">${buildContributorsHtml(initialContributors)}</div>
+            <a href="${REPO_URL}/graphs/contributors" target="_blank">查看贡献者 ↗</a>
+          </div>
+          <h4 class="aura-about-panel-title aura-about-migration">配置迁移</h4>
+          <div class="aura-about-actions">
+            <button id="auraConfigImportBtn" type="button" class="aura-audit-btn">↑ 导入配置</button>
+            <button id="auraConfigExportBtn" type="button" class="aura-audit-btn">↓ 导出配置</button>
+          </div>
+          <p class="aura-about-row-desc">导出为明文，含访问密码哈希，请妥善保管。</p>
+          <p id="auraConfigIoStatus" class="aura-about-config-io-status" role="status"></p>
+        </section>
+      </div>
+      <section class="aura-audit-panel aura-about-license">
+        <b>GPL-3.0</b><span>仅供学习与研究，请遵守当地法规及机构管理规定。</span>
       </section>
-
-      <section class="aura-audit-panel">
-        <div class="aura-about-panel-head">
-          <p class="aura-about-panel-title">功能</p>
-          <span class="aura-about-panel-hint">与项目 README 保持一致</span>
-        </div>
-        <div class="aura-about-features">${buildFeaturesHtml()}</div>
-      </section>
-
-      <section class="aura-audit-panel">
-        <div class="aura-about-panel-head">
-          <p class="aura-about-panel-title">社群与链接</p>
-        </div>
-        <div class="aura-about-links">${buildLinksHtml()}</div>
-      </section>
-
-      <section class="aura-audit-panel">
-        <div class="aura-about-panel-head">
-          <p class="aura-about-panel-title">贡献者</p>
-          <a class="aura-audit-btn" href="${REPO_URL}" target="_blank" title="在 GitHub 上查看项目">GitHub</a>
-        </div>
-        <div class="aura-about-contributors" id="auraAboutContributors">${buildContributorsHtml(
-          initialContributors
-        )}</div>
-      </section>
-
-      <section class="aura-audit-panel">
-        <div class="aura-about-panel-head">
-          <p class="aura-about-panel-title">许可与声明</p>
-          <span class="aura-about-license-badge">GPL-3.0</span>
-        </div>
-        <div class="aura-about-license-text">
-          本项目仅供学习与研究使用, 请勿用于任何违反学校 / 机构管理规定或当地法律法规的场合。
-          使用本项目造成的一切后果由使用者自行承担。
-        </div>
-      </section>
-
-      <section class="aura-audit-panel">
-        <div class="aura-about-panel-head">
-          <p class="aura-about-panel-title">导入或导出配置</p>
-          <span class="aura-about-panel-hint">用于批量部署 / 迁移到同型号设备</span>
-        </div>
-        <div class="aura-about-license-text">
-          导出内容: 全部 Aura 设置、插件启用状态与权限、各插件的私有设置。文件包含访问密码的
-          哈希, 请妥善保管。导出文件为明文，导入不会改变目标设备的配置加密状态。
-        </div>
-        <div class="aura-about-config-io">
-          <button id="auraConfigExportBtn" type="button" class="aura-audit-btn aura-about-btn-accent">导出配置</button>
-          <button id="auraConfigImportBtn" type="button" class="aura-audit-btn">导入配置</button>
-          <span id="auraConfigIoStatus" class="aura-about-config-io-status"></span>
-        </div>
-      </section>
-    </div>
-  `;
+    </div>`;
 };
 
 const aboutContent = buildAboutHtml();
@@ -511,7 +408,8 @@ const initAboutSubPage = () => {
       const list = await fetchContributors();
       if (!list.length) return;
       writeContributorsCache(list);
-      renderContributors(list);
+      const contributors = document.getElementById("auraAboutContributors");
+      if (contributors) contributors.innerHTML = buildContributorsHtml(list);
     } catch (_err) {
       // 离线 / 限流: 保留兜底渲染, 不打扰用户
       console.debug("[HugoAura / About] Contributors fetch skipped (offline?)");

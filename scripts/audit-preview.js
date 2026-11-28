@@ -9,25 +9,33 @@
  * 为什么需要它: 管家窗口固定 880x600 且不可拉伸, 而仓库里没有前端测试框架,
  * 光靠读 CSS 无法判断"到底好不好看、会不会溢出"。本脚本把**真实的**样式表
  * (bootstrap + form.css + preferences.css) 与**真实的**渲染函数
- * (auditPageTemplate / buildStats / statsHtml / rowHtml) 拼成一个静态页面,
- * 再用无头 Chrome 截图, 就能在改代码前先看到结果。
+ * (auditPageTemplate / rowHtml / detailPaneHtml) 拼成一个静态页面,
+ * 再用 Electron 截图, 可同时加载 app.asar 里的默认壁纸。
  *
  * 渲染函数直接从源码 require —— 预览与线上页面不会出现两套 HTML。
  */
 
 const fs = require("fs");
 const path = require("path");
+const { pathToFileURL } = require("url");
 
 const ui = require("../src/aura/ui/pages/configSubPages/preferences/settings/auditLog.js");
 
 const root = path.join(__dirname, "..");
 const cssFiles = [
   "src/aura/ui/bootstrap/bootstrap.min.css",
+  "src/aura/ui/css/global.css",
   "src/aura/ui/css/form.css",
+  "src/aura/ui/pages/config/css/general.css",
+  "src/aura/ui/pages/config/css/operation.css",
   "src/aura/ui/pages/configSubPages/preferences/preferences.css",
 ];
 
 const DEFAULT_LOG = "C:\\Users\\Administrator\\Desktop\\cloudCommandAudit.log";
+
+const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (c) => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+})[c]);
 
 /** 读真机日志; 读不到就用内置样本, 保证预览永远可生成 */
 const loadEntries = (logPath) => {
@@ -167,14 +175,14 @@ const main = () => {
   for (const e of entries) e.channel = ui.shortChannelOf(e.channel);
   entries.sort((a, b) => (new Date(b.ts).getTime() || 0) - (new Date(a.ts).getTime() || 0));
 
-  const shown = entries.slice(0, 60);
-  // 行 key 与线上同一规则
+  const mode = process.argv[6] || "audit";
+  const shown = entries;
+  const showDetail = mode === "detail" && shown.length > 0;
   const rows = shown
-    .map((e, i) => ui.rowHtml(e, `preview|${i}`))
+    .map((e, i) => ui.rowHtml(e, i, showDetail && i === 0))
     .join("");
 
-  // 第 6 个参数: "modal" = 渲染弹窗打开的状态; "about" = 渲染关于子页
-  const mode = process.argv[6] || "audit";
+  // 第 6 个参数: detail / settings / modal / about，默认预览完整列表。
   const modal =
     mode === "modal" && entries[1] ? ui.detailModalHtml(entries[1]) : "";
 
@@ -204,19 +212,28 @@ const main = () => {
         `<select id="auditChannelFilter" class="aura-audit-select" title="按通道筛选">
             <option value="all">全部通道</option>
             ${channels
-              .map((c) => `<option value="${c}">${c}</option>`)
+              .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`)
               .join("")}
           </select>`
       )
+      .replace('id="auditLiveStatus" hidden', 'id="auditLiveStatus"')
+      .replace('id="auditSettingsPanel" class="aura-audit-settings" hidden',
+        `id="auditSettingsPanel" class="aura-audit-settings"${mode === "settings" ? "" : " hidden"}`)
+      .replace('<span id="auditEventCount">0</span>', `<span id="auditEventCount">${entries.length}</span>`)
+      .replace('class="aura-audit-split"', `class="aura-audit-split${showDetail ? " is-detail-open" : ""}"`)
+      .replace('aria-labelledby="auditDetailHeading" aria-hidden="true"',
+        `aria-labelledby="auditDetailHeading" aria-hidden="${!showDetail}"`)
       .replace(
-        '<section id="auditStatsContainer" class="aura-audit-stats"></section>',
-        `<section id="auditStatsContainer" class="aura-audit-stats">${ui.statsHtml(
-          ui.buildStats(entries, entries)
-        )}</section>`
+        '<div id="auditEventList" class="aura-audit-pane-scroll" tabindex="0" aria-label="审计事件列表"></div>',
+        `<div id="auditEventList" class="aura-audit-pane-scroll" tabindex="0" aria-label="审计事件列表">${rows || ui.emptyStateHtml()}</div>`
       )
       .replace(
-        '<tbody id="auditTableBody"></tbody>',
-        `<tbody id="auditTableBody">${rows || ui.emptyStateHtml()}</tbody>`
+        '<div id="auditDetailBody" class="aura-audit-pane-scroll"></div>',
+        `<div id="auditDetailBody" class="aura-audit-pane-scroll">${showDetail ? ui.detailPaneHtml(shown[0]) : ""}</div>`
+      )
+      .replace(
+        '<span id="auditDetailActions" hidden>',
+        showDetail ? '<span id="auditDetailActions">' : '<span id="auditDetailActions" hidden>'
       )
       .replace(
         '<span id="auditCountHint" class="aura-audit-count">共 0 条</span>',
@@ -237,8 +254,22 @@ const main = () => {
   }
 
   const css = cssFiles
-    .map((f) => `<style>\n/* ${f} */\n${fs.readFileSync(path.join(root, f), "utf8")}\n</style>`)
+    .map((f) => {
+      const text = fs.readFileSync(path.join(root, f), "utf8").replace(
+        /url\("(?:\.\.\/)+(app\.asar\/[^"\r\n]+)"\)/g,
+        (_, asset) => `url("${pathToFileURL(path.join(root, asset)).href}")`
+      );
+      return `<style>\n/* ${f} */\n${text}\n</style>`;
+    })
     .join("\n");
+  const tabId = mode === "about" ? "about-subpage" : "audit-subpage";
+  const preferences = fs.readFileSync(path.join(root,
+    "src/aura/ui/pages/configSubPages/preferences/preferences.html"), "utf8");
+  const nav = preferences.match(/<ul\b[\s\S]*?<\/ul>/)[0]
+    .replace(/class="nav-link active"/, 'class="nav-link"')
+    .replace(/aria-selected="true"/, 'aria-selected="false"')
+    .replace(new RegExp(`class="nav-link"(\\s+id="${tabId}-tab")`), 'class="nav-link active"$1')
+    .replace(new RegExp(`(id="${tabId}-tab"[\\s\\S]*?aria-selected=")false`), "$1true");
 
   const html = `<!doctype html>
 <html lang="zh-CN">
@@ -255,20 +286,14 @@ ${css}
     overflow: hidden;
     font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
   }
-  #audit-subpage { width: 100%; height: 100%; overflow-y: auto; overflow-x: hidden; }
+  #preview-scroll { height: 100%; opacity: 1; overflow-x: hidden; }
   /* 静态截图: 关掉入场动画, 否则会截到半透明中间态 */
   .aura-audit-modal, .aura-audit-modal-card { animation: none !important; }
 </style>
 </head>
 <body>
-<div
-  id="preview-root"
-  style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: linear-gradient(180deg, #4a9fe8 0%, #79bdf1 55%, #a8d8f8 100%)"
->
-  <div
-    id="audit-subpage"
-    style="width: 100%; height: 100%; overflow-y: auto; overflow-x: hidden"
-  >${page}</div>
+<div id="preview-root" class="aura-config-page-root">
+  <div id="preview-scroll" class="aura-config-page-subpage-container">${nav}<div id="${tabId}">${page}</div></div>
   ${modal}
 </div>
 </body>

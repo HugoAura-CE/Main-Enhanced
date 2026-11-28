@@ -113,6 +113,9 @@
     "unlockAudit": {
       "enabled": false
     },
+    "telemetry": {
+      "enabled": false
+    },
     "plugins": {
       "enabled": {},
       "permissions": {},
