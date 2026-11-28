@@ -86,6 +86,24 @@ test("multiple windows share one configuration manager and one watchdog", () => 
   assert.equal(ctx.__HUGO_AURA_CONFIG__.revision, 2);
 });
 
+test("restart does not add a Node inspector listener", async () => {
+  await require("node:assert/strict").doesNotReject(async () => {
+    const source = fs.readFileSync(path.join(__dirname, "../src/core/hook.js"), "utf8");
+    const restart = source.match(/global\.reloadApp = (async \(\) => \{[\s\S]*?\n  \});/);
+    assert.ok(restart);
+    const calls = [];
+    const run = vm.runInNewContext(`(${restart[1]})`, {
+      flushAll: async () => calls.push(["flush"]),
+      app: {
+        relaunch: (...args) => calls.push(["relaunch", ...args]),
+        exit: (code) => calls.push(["exit", code]),
+      },
+    });
+    await run();
+    assert.deepEqual(calls, [["flush"], ["relaunch"], ["exit", 0]]);
+  });
+});
+
 test("window startup uses a single log stream and cleanup only touches old daily logs", async () => {
   const stream = new EventEmitter();
   const lines = [];

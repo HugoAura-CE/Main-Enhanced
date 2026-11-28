@@ -24,15 +24,28 @@ jobs:
           # 且不拉取 tag, 会导致 PREV_TAG 取不到、链接退化成坏地址 (v0.3.0 即因此出错)。
           fetch-depth: 0
 
+      - name: Validate release version
+        working-directory: ./HugoAura-Code
+        run: |
+          TAG_NAME=${GITHUB_REF#refs/tags/}
+          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::Invalid release tag"
+            exit 1
+          fi
+          MANIFEST_VERSION=$(node -p 'require("./package.json").version')
+          PRELOAD_VERSION=$(node -p 'require("node:fs").readFileSync("src/core/preload.js", "utf8").match(/^const __AURA_VERSION__ = "([^"]+)";\r?$/m)?.[1] ?? ""')
+          if [[ "$TAG_NAME" != "$MANIFEST_VERSION" || "$TAG_NAME" != "$PRELOAD_VERSION" ]]; then
+            echo "::error::Release tag, package.json and preload.js versions must match"
+            exit 1
+          fi
+
       - name: Build artifacts
         run: |
           echo "[DEBUG] Creating artifacts directory"
           mkdir -p Artifacts
-          cd ./HugoAura-Code/src/aura
-          zip -r ../../../Artifacts/aura.zip .
-          cd ../core
-          zip -r ../../../Artifacts/core.zip .
-          cd ../../..
+          git -C HugoAura-Code archive --format=zip --output="$GITHUB_WORKSPACE/Artifacts/aura.zip" HEAD:src/aura
+          git -C HugoAura-Code archive --format=zip --output="$GITHUB_WORKSPACE/Artifacts/core.zip" HEAD:src/core
+          (cd Artifacts && sha256sum aura.zip core.zip > SHA256SUMS.txt)
 
           echo "[DEBUG] Files in <Working DIR>/Artifacts directory:"
           ls -la Artifacts/
@@ -61,7 +74,7 @@ jobs:
           # 上一版本 tag (按创建时间排序, 排除当前 tag): 用于生成"完整更新日志"的 compare 链接。
           # 只接受 v<数字>.<数字>.<数字> 形式的版本 tag: pack.yml 产生的
           # vAutoBuild-<hash> 数量远超正式版本 tag, 不过滤会选中最近一次 CI 构建。
-          PREV_TAG=$(git tag --sort=-creatordate | grep -E "^v[0-9]+\.[0-9]+\.[0-9]+" | grep -v "^${TAG_NAME}$" | head -n 1 || true)
+          PREV_TAG=$(git tag --merged HEAD --sort=-creatordate | grep -E "^v[0-9]+\.[0-9]+\.[0-9]+$" | grep -Fxv "$TAG_NAME" | head -n 1 || true)
 
           # 自动生成更新日志: 上一版本 tag 之后的所有提交标题, 按提交类型分组
           # (提交标题遵循 [emoji 类型] 描述 约定)。
@@ -117,6 +130,9 @@ jobs:
 
           ${OTHER_LIST}"
           fi
+          if [ -f "docs/releases/$TAG_NAME.md" ]; then
+            CHANGELOG=$(cat "docs/releases/$TAG_NAME.md")
+          fi
 
           # compare 链接: 找不到前置 tag 时会退化, 改用提交列表页
           if [ -n "$PREV_TAG" ]; then
@@ -133,8 +149,8 @@ jobs:
           **版本号：** \`${TAG_NAME}\`
 
           > [!注意]
-          > 如果您在最新版管家 (v1.6.7.4018) 上安装时遇到问题，请务必确认您使用的是否为 v0.0.3-beta-III 或更高版本的 HugoAura Enhanced 安装器。
-          > 安装器下载链接: https://github.com/blingbling-bow/HugoAura-Enhanced-Install/releases
+          > 如果您在管家 v1.6.7.4018 上安装时遇到问题，请确认您使用的是 v0.0.3-beta-III 或更高版本的 HugoAura Enhanced 安装器。
+          > 安装器下载链接: https://github.com/HugoAura-CE/Install-Enhanced/releases
 
           # 更新日志 / Changelog
 
@@ -177,12 +193,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ env.TAG_NAME }}" \
+          gh release create "$TAG_NAME" \
             "$GITHUB_WORKSPACE/Artifacts/aura.zip" \
             "$GITHUB_WORKSPACE/Artifacts/core.zip" \
-            --title "[Rel]${{ env.TAG_NAME }}" \
+            "$GITHUB_WORKSPACE/Artifacts/SHA256SUMS.txt" \
+            --title "[Rel]$TAG_NAME" \
             --notes-file "$GITHUB_WORKSPACE/rel_msg.txt" \
-            --repo ${{ github.repository }} \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
             --latest
 
       # 用 GITHUB_TOKEN 创建的 Release 不会再触发其它 workflow (GitHub 防递归),
@@ -196,8 +214,10 @@ jobs:
             echo "::warning::未配置 AURA_INSTALL_REPO_PAT, 跳过 installer 通知"
             exit 0
           fi
-          curl -sS -o /dev/null -w "HTTP %{http_code}\n" -X POST \
+          payload=$(jq -n --arg tag "$TAG_NAME" --arg repository "$GITHUB_REPOSITORY" \
+            '{event_type:"hugoaura_rel",client_payload:{tag_name:$tag,release_name:("[Rel]"+$tag),release_url:("https://github.com/"+$repository+"/releases/tag/"+$tag),repository:$repository}}')
+          curl --fail -sS -o /dev/null -w "HTTP %{http_code}\n" -X POST \
             -H "Authorization: Bearer ${INSTALL_PAT}" \
             -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/blingbling-bow/HugoAura-Enhanced-Install/dispatches" \
-            -d "{\"event_type\":\"hugoaura_rel\",\"client_payload\":{\"tag_name\":\"${TAG_NAME}\",\"release_name\":\"[Rel]${TAG_NAME}\",\"release_url\":\"https://github.com/${{ github.repository }}/releases/tag/${TAG_NAME}\",\"repository\":\"${{ github.repository }}\"}}"
+            "https://api.github.com/repos/HugoAura-CE/Install-Enhanced/dispatches" \
+            -d "$payload"

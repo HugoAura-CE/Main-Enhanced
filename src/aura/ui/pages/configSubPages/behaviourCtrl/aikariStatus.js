@@ -7,6 +7,9 @@ if (!global.__HUGO_AURA_UI_REACTIVES__.subConfig)
 (() => {
   const REQUIRE_BASE = "../../aura/ui/pages/configSubPages/behaviourCtrl";
   const IPC_METHOD_BASE = "$aura.aikari";
+  const escapeText = (value) => String(value).replace(/[&<>]/g, (char) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;",
+  })[char]);
 
   const appRawCmds = require(`${REQUIRE_BASE}/../../../composables/rawCmdExec/app`);
 
@@ -24,8 +27,7 @@ if (!global.__HUGO_AURA_UI_REACTIVES__.subConfig)
 
   global.__HUGO_AURA_UI_FUNCTIONS__.subConfig.aikariStatus = {
     openLink: async (link) => {
-      const childProc = require("child_process");
-      childProc.spawn("cmd.exe", [`/k start ${link}`]);
+      return ipcRenderer.invoke("$aura.base.openExternal", { url: link });
     },
 
     getRetryStatusDescByErrId: (errIdString) => {
@@ -76,7 +78,7 @@ if (!global.__HUGO_AURA_UI_REACTIVES__.subConfig)
       }
 
       toastRootEl.setAttribute("variant", variant);
-      toastHeaderEl.innerHTML = title;
+      toastHeaderEl.textContent = title;
       if (body) {
         toastBodyEl.innerHTML = body;
         toastRootEl.classList.remove("body-display-none");
@@ -164,7 +166,7 @@ if (!global.__HUGO_AURA_UI_REACTIVES__.subConfig)
                 global.__HUGO_AURA_UI_FUNCTIONS__.subConfig.aikariStatus.updateToast(
                   "error",
                   "服务安装失败",
-                  `<p>${ret.errorObj}</p>`,
+                  `<p>${escapeText(ret.errorObj)}</p>`,
                   true,
                   false,
                   null
@@ -219,7 +221,7 @@ if (!global.__HUGO_AURA_UI_REACTIVES__.subConfig)
                     "error",
                     "Aikari 卸载失败",
                     `<p>
-                      ${ret.errorObj ? ret.errorObj : "检查日志以获取详细信息"}
+                      ${escapeText(ret.errorObj || "检查日志以获取详细信息")}
                     </p>`,
                     true,
                     false,
@@ -254,9 +256,7 @@ if (!global.__HUGO_AURA_UI_REACTIVES__.subConfig)
                       "error",
                       "服务卸载失败: 无法停止服务",
                       `<p>${
-                        stopRet.errorObj
-                          ? stopRet.errorObj
-                          : "检查日志以获取详细信息"
+                        escapeText(stopRet.errorObj || "检查日志以获取详细信息")
                       }</p>
                       <p>
                         您可以尝试手动停止 Aikari 服务
@@ -719,7 +719,7 @@ if (!global.__HUGO_AURA_UI_REACTIVES__.subConfig)
       }
 
       if (desc) {
-        pBarDescEl.innerHTML = desc;
+        pBarDescEl.textContent = desc;
       }
 
       if (isCancelShown !== null) {
@@ -778,9 +778,9 @@ if (!global.__HUGO_AURA_UI_REACTIVES__.subConfig)
                 "error",
                 "下载失败",
                 `<p>${
-                  info.message ? info.message : "检查日志以获取错误信息"
+                  escapeText(info.message || "检查日志以获取错误信息")
                 }</p><p>
-                ${info.errorObj ? info.errorObj : ""}
+                ${escapeText(info.errorObj || "")}
                 </p>`,
                 true,
                 true,
@@ -798,11 +798,10 @@ if (!global.__HUGO_AURA_UI_REACTIVES__.subConfig)
                 "error",
                 "安装失败",
                 `<p>${
-                  info.message
-                    ? info.message
-                    : "检查 HugoAura 日志或安装器日志 (%TEMP%/Aikari-Install-Temp) 以获取错误信息"
+                  escapeText(info.message ||
+                    "检查 HugoAura 日志或安装器日志 (%TEMP%/Aikari-Install-Temp) 以获取错误信息")
                 }</p><p>
-                ${info.errorObj ? info.errorObj : ""}
+                ${escapeText(info.errorObj || "")}
                 </p>`,
                 true,
                 true,
@@ -952,14 +951,14 @@ if (!global.__HUGO_AURA_UI_REACTIVES__.subConfig)
           message: "Visual C++ Redist 2015~2022 未安装",
         });
 
+        const runtimeLink = isVcRedistInstalledPrecheck.arch
+          ? `<p>请访问 <a href="javascript:global.__HUGO_AURA_UI_FUNCTIONS__.subConfig.aikariStatus.openLink('https://aka.ms/vc14/vc_redist.${isVcRedistInstalledPrecheck.arch}.exe')">此链接</a> 以下载并安装运行时</p>`
+          : "";
         setTimeout(() => {
           GLOBAL_FUNCTIONS.updateToast(
             "error",
             "发生错误",
-            `<p>Aikari 需要 Visual C++ Redist 2015~2022 运行时以启动</p>
-          <p>请访问
-          <a href="javascript:global.__HUGO_AURA_UI_FUNCTIONS__.subConfig.aikariStatus.openLink('https://aka.ms/vc14/vc_redist.${isVcRedistInstalledPrecheck.arch}.exe')">此链接</a>
-          以下载并安装运行时</p>`,
+            `<p>Aikari 需要 Visual C++ Redist 2015~2022 运行时以启动</p>${runtimeLink}`,
             true,
             false,
             undefined

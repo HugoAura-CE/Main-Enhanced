@@ -15,8 +15,8 @@
 const UPDATE_IPC_BASE = "$aura.update";
 const BASE_IPC_BASE = "$aura.base";
 const FALLBACK_RELEASES_URL =
-  "https://github.com/blingbling-bow/HugoAura-Enhanced/releases";
-const REPO_URL = "https://github.com/blingbling-bow/HugoAura-Enhanced";
+  "https://github.com/HugoAura-CE/Main-Enhanced/releases";
+const REPO_URL = "https://github.com/HugoAura-CE/Main-Enhanced";
 
 const getEnvVersions = () => {
   try {
@@ -54,7 +54,7 @@ const CONTRIBUTORS_FALLBACK = [
 ];
 
 const CONTRIBUTORS_API =
-  "https://api.github.com/repos/blingbling-bow/HugoAura-Enhanced/contributors";
+  "https://api.github.com/repos/HugoAura-CE/Main-Enhanced/contributors";
 const CONTRIBUTORS_CACHE_KEY = "auraAboutContributors";
 const CONTRIBUTORS_CACHE_TTL = 24 * 60 * 60 * 1000; // 24 小时
 

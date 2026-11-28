@@ -3,7 +3,7 @@
 <h1 align="center">HugoAura<br/>Enhanced</h1>
 <h4 align="center">下一代希沃管家注入式修改方案</h4>
 <div align="center">
-  <a href="https://github.com/blingbling-bow/HugoAura-Enhanced">首页</a> · <a href="https://hugoaura.pages.dev/about">关于 (WIP)</a> · <a href="https://hugoaura.pages.dev/">文档</a> ·<a href="https://github.com/blingbling-bow/HugoAura-Enhanced/issues">反馈</a> · <a href="https://forum.smart-teach.cn/t/hugoaura">社区</a>
+  <a href="https://github.com/HugoAura-CE/Main-Enhanced">首页</a> · <a href="https://hugoaura.pages.dev/about">关于 (WIP)</a> · <a href="https://hugoaura.pages.dev/">文档</a> ·<a href="https://github.com/HugoAura-CE/Main-Enhanced/issues">反馈</a> · <a href="https://forum.smart-teach.cn/t/hugoaura">社区</a>
 </div>
 
 > [!CAUTION]
@@ -11,7 +11,7 @@
 >
 > HugoAura-Enhanced 由社区独立开发与维护,遵循 GPL-3.0 开源协议发布,与原 HugoAura 项目 (原仓库 [HugoAura/Seewo-HugoAura](https://github.com/HugoAura/Seewo-HugoAura/)) 及其作者、维护团队**没有任何隶属或官方关联**, 亦未获得其背书, 请勿将二者混为一谈。
 >
-> 本项目的代码、功能、发布产物与技术支持均由本仓库自负, 相关问题请提交至本仓库 [Issues](https://github.com/blingbling-bow/HugoAura-Enhanced/issues), 请勿打扰原作者。
+> 本项目的代码、功能、发布产物与技术支持均由本仓库自负, 相关问题请提交至本仓库 [Issues](https://github.com/HugoAura-CE/Main-Enhanced/issues), 请勿打扰原作者。
 
 > [!TIP]
 > 在[此处](https://hugoaura.pages.dev/)查看 HugoAura 的文档与安装教程
@@ -107,7 +107,7 @@
 
 Thanks goes to these wonderful people:
 
-[![Contributors](https://contrib.rocks/image?repo=blingbling-bow/HugoAura-Enhanced)](https://github.com/blingbling-bow/HugoAura-Enhanced/graphs/contributors)
+[![Contributors](https://contrib.rocks/image?repo=HugoAura-CE/Main-Enhanced)](https://github.com/HugoAura-CE/Main-Enhanced/graphs/contributors)
 
 ## ❗ 免责声明
 
@@ -115,4 +115,4 @@ Thanks goes to these wonderful people:
 
 ## ⚖ 许可证
 
-本项目基于 [GNU GPL-3.0](https://github.com/blingbling-bow/HugoAura-Enhanced/blob/dev/LICENSE) 许可证开源。
+本项目基于 [GNU GPL-3.0](https://github.com/HugoAura-CE/Main-Enhanced/blob/dev/LICENSE) 许可证开源。

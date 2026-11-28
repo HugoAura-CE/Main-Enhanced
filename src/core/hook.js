@@ -117,7 +117,7 @@ const launcher = ({ central, windowName, config }) => {
 
   global.reloadApp = async () => {
     await flushAll();
-    app.relaunch({ args: process.argv.slice(1).concat(["--inspect 5858"]) });
+    app.relaunch();
     app.exit(0);
   };
 

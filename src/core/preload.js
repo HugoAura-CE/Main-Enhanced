@@ -1,6 +1,6 @@
 // @ts-check
 
-const __AURA_VERSION__ = "v0.3.3";
+const __AURA_VERSION__ = "v0.3.2";
 
 (() => {
   if (require.main) return; // 如果只是导入 Aura Version, 不运行闭包逻辑
@@ -43,7 +43,7 @@ const __AURA_VERSION__ = "v0.3.3";
     global.__HUGO_AURA_CONFIG_MGR__ = configManager;
 
   console.log(
-    `[HugoAura / Preload] Preparing... (v${__AURA_VERSION__}, code: ${__dirname})`
+    `[HugoAura / Preload] Preparing... (${__AURA_VERSION__}, code: ${__dirname})`
   );
 
   const notifyConfigUpdate = (path, value) => {

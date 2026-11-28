@@ -1,6 +1,6 @@
 {
   "name": "HugoAura",
-  "version": "v0.3.3",
+  "version": "v0.3.2",
   "description": "Aura for SeewoHugo",
   "dependencies": {},
   "devDependencies": {
@@ -9,12 +9,12 @@
   "scripts": {},
   "repository": {
     "type": "git",
-    "url": "git+ssh://git@github.com/blingbling-bow/HugoAura-Enhanced.git"
+    "url": "git+ssh://git@github.com/HugoAura-CE/Main-Enhanced.git"
   },
   "author": "Minoricew",
   "license": "GPL-3.0-or-later",
   "bugs": {
-    "url": "https://github.com/blingbling-bow/HugoAura-Enhanced/issues"
+    "url": "https://github.com/HugoAura-CE/Main-Enhanced/issues"
   },
-  "homepage": "https://github.com/blingbling-bow/HugoAura-Enhanced"
+  "homepage": "https://github.com/HugoAura-CE/Main-Enhanced"
 }

@@ -26,7 +26,7 @@ const { validateUrl, validateUrlResolved } = require("../../../utils/urlSafety")
 
 // 与 HugoAura-Enhanced-Install 保持一致: 以 GitHub Releases 作为版本事实来源。
 const RELEASE_API_URL =
-  "https://api.github.com/repos/blingbling-bow/HugoAura-Enhanced/releases";
+  "https://api.github.com/repos/HugoAura-CE/Main-Enhanced/releases";
 
 /**
  * 选取"最新可用版本", 语义与安装器 select_release_source 的 --latest 一致:

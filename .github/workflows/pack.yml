@@ -29,11 +29,8 @@ jobs:
         run: |
           echo "[DEBUG] Creating artifacts directory"
           mkdir -p Artifacts
-          cd ./HugoAura-Code/src/aura
-          zip -r ../../../Artifacts/aura.zip .
-          cd ../core
-          zip -r ../../../Artifacts/core.zip .
-          cd ../../..
+          git -C HugoAura-Code archive --format=zip --output="$GITHUB_WORKSPACE/Artifacts/aura.zip" HEAD:src/aura
+          git -C HugoAura-Code archive --format=zip --output="$GITHUB_WORKSPACE/Artifacts/core.zip" HEAD:src/core
 
           echo "[DEBUG] Files in <Working DIR>/Artifacts directory:"
           ls -la Artifacts/

@@ -76,10 +76,7 @@ const buildClass = (n) => {
     sendMessage(e) {
       const { ws: t } = this;
       // ### BOR ### //
-      console.debug(
-        "[HugoAura / Zeron / WebSocket Hook] New WebSocket data sent:",
-        message
-      );
+      console.debug("[HugoAura / Zeron / WebSocket Hook] Sending WebSocket data.");
       // ### EOR ### //
       this.ready ? t.send(JSON.stringify(e)) : this.onDisconnectMessage(e);
     }
