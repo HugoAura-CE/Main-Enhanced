@@ -12,6 +12,10 @@
     "url": "git+ssh://git@github.com/HugoAura-CE/Main-Enhanced.git"
   },
   "author": "Minoricew",
+  "contributors": [
+    "blingbling-bow (https://github.com/blingbling-bow)",
+    "HugoAura-CE contributors (https://github.com/HugoAura-CE/Main-Enhanced/graphs/contributors)"
+  ],
   "license": "GPL-3.0-or-later",
   "bugs": {
     "url": "https://github.com/HugoAura-CE/Main-Enhanced/issues"

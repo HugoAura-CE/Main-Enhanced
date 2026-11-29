@@ -56,7 +56,11 @@ const withAuditFileLock = async (filePath, operation) => {
         acquired = true;
         break;
       } catch (error) {
-        if (error.code !== "EEXIST" || Date.now() >= deadline) throw error;
+        // Windows 下目标已存在时 fs.link 返回的是 EISDIR 而不是 EEXIST,
+        // 只认 EEXIST 会直接把"锁被占用"当成致命错误抛出, 导致陈旧锁永不回收、
+        // 审计写入被静默丢弃 (test/auditWriter.test.js 的 dead process 用例)。
+        const isLocked = error.code === "EEXIST" || error.code === "EISDIR";
+        if (!isLocked || Date.now() >= deadline) throw error;
         await reapDeadOwner(lock);
         await new Promise((resolve) => setTimeout(resolve, 25));
       }

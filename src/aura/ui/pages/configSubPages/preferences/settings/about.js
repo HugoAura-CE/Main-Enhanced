@@ -184,7 +184,7 @@ const buildAboutHtml = () => {
         </section>
       </div>
       <section class="aura-audit-panel aura-about-license">
-        <b>GPL-3.0</b><span>仅供学习与研究，请遵守当地法规及机构管理规定。</span>
+        <b>GPL-3.0</b><span>基于 HugoAura (原作者 <a href="https://github.com/Minoricew" target="_blank">Minoricew</a>) 二次开发，原始版权归原作者所有；仅供学习与研究，请遵守当地法规及机构管理规定。</span>
       </section>
     </div>`;
 };

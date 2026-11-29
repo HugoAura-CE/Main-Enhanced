@@ -13,6 +13,13 @@
 >
 > 本项目的代码、功能、发布产物与技术支持均由本仓库自负, 相关问题请提交至本仓库 [Issues](https://github.com/HugoAura-CE/Main-Enhanced/issues), 请勿打扰原作者。
 
+> [!NOTE]
+> **来源与署名**
+>
+> 本项目基于 HugoAura (原作者 [Minoricew](https://github.com/Minoricew), 原仓库 `HugoAura/Seewo-HugoAura`) 二次开发, 自 2026-08-07 起由 [HugoAura-CE](https://github.com/HugoAura-CE) 独立维护, 整体遵循 GPL-3.0 发布。
+> 原始版权归原作者所有, 二次开发部分的版权归 HugoAura-CE 及各位贡献者所有; 修改说明与分发要求详见 [NOTICE](NOTICE)。
+> 上述「无隶属关系」仅指组织归属, 不代表抹去上游署名 —— 上游作者的版权声明均完整保留。
+
 > [!TIP]
 > 在[此处](https://hugoaura.pages.dev/)查看 HugoAura 的文档与安装教程
 

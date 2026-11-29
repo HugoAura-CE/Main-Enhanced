@@ -1,0 +1,54 @@
+HugoAura Enhanced
+=================
+
+本项目 (HugoAura Enhanced) 是基于 HugoAura 的二次开发版本 (derivative work)。
+This project is a derivative work based on HugoAura.
+
+
+上游项目 / Upstream
+-------------------
+项目名称 / Project: HugoAura (Seewo-HugoAura)
+原作者 / Original author: Minoricew <https://github.com/Minoricew>
+原仓库 / Upstream repository: HugoAura/Seewo-HugoAura
+上游许可证 / Upstream license: GNU GPL-3.0
+
+
+二次开发 / Modifications
+------------------------
+维护方 / Maintainer: HugoAura-CE <https://github.com/HugoAura-CE>
+仓库 / Repository: https://github.com/HugoAura-CE/Main-Enhanced
+修改起始日期 / Date of first modification: 2026-08-07
+
+修改内容概述 / Summary of changes:
+在希沃管家 Electron 侧新增与重构了若干功能, 包括云端指令审计、远程锁屏 / 关机与
+开机锁屏拦截、插件系统、配置导入导出、访问密码与配置文件加密、注入与构建流程调整等。
+完整变更记录以本仓库的 Git 提交历史为准。
+    Features added or reworked on the Electron side of SeewoHugo, including cloud
+    command auditing, remote lock-screen / power-off interception, plugin system,
+    config import & export, access password and config encryption, and build /
+    injection pipeline adjustments. The full change history is the repository's
+    Git log.
+
+
+许可证 / License
+----------------
+上游代码与二次开发部分均以 GNU GPL-3.0 发布, 全文见 LICENSE。
+原始版权归原作者所有; 二次开发部分版权归 HugoAura-CE 及各贡献者所有。
+    Both the upstream code and the modifications are released under GNU GPL-3.0,
+    see LICENSE for the full text. Copyright of the original work remains with
+    the original author; copyright of the modifications belongs to HugoAura-CE
+    and its contributors.
+
+
+分发说明 / Distribution
+-----------------------
+若以二进制形式分发本项目 (含 aura.zip / core.zip 及安装器), 须同时提供对应源代码,
+并完整保留本文件与 LICENSE, 不得移除任何原有版权声明。
+    If you distribute this project in binary form (including aura.zip / core.zip
+    and the installer), you must also provide the corresponding source code,
+    keep this file and LICENSE intact, and must not remove any copyright notice.
+
+
+贡献者 / Contributors
+---------------------
+https://github.com/HugoAura-CE/Main-Enhanced/graphs/contributors
