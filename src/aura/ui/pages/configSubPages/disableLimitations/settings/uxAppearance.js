@@ -408,6 +408,36 @@ const uxAndAppearanceSettings = [
       },
     ],
   },
+  {
+    id: 5,
+    categoryName: "登录",
+    child: [
+      {
+        index: 0,
+        id: "keepLoginEntry",
+        type: "switch",
+        name: "保留登录入口",
+        description:
+          "启用后, 即使定制配置隐藏登录或设备尚未绑定学校, 仍显示管家原有登录入口",
+        restart: true,
+        reload: false,
+        associateVal: [],
+        auraIf: () => true,
+        defaultValue: false,
+        valueGetter: () => {
+          return global.__HUGO_AURA_CONFIG__.networkRewrite[
+            "appearance/keepLoginEntry"
+          ].enabled;
+        },
+        callbackFn: (newVal) => {
+          if (typeof newVal !== "boolean") return;
+          global.__HUGO_AURA_CONFIG__.networkRewrite[
+            "appearance/keepLoginEntry"
+          ].enabled = newVal;
+        },
+      },
+    ],
+  },
 ];
 
 module.exports = { uxAndAppearanceSettings };

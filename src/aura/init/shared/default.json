@@ -42,6 +42,9 @@
     "appearance/banAdBlockPrompt": {
       "enabled": false
     },
+    "appearance/keepLoginEntry": {
+      "enabled": false
+    },
     "appearance/customScreenLockBg": {
       "enabled": false,
       "backgroundPath": ""
