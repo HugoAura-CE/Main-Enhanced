@@ -246,21 +246,7 @@ const initAboutSubPage = () => {
       if (global.__HUGO_AURA_UI_REACTIVES__?.config) {
         global.__HUGO_AURA_UI_REACTIVES__.config.isConfigPendingWrite = false;
       }
-      // 主配置成功落盘后才写插件私有设置。
-      const applyRes = await global.ipcRenderer.invoke(
-        "$aura.config.applyPluginSettings",
-        { settingsMap: payload.pluginSettings || {} }
-      ).catch(() => null);
-      const appliedList =
-        applyRes && applyRes.data && applyRes.data.applied
-          ? applyRes.data.applied.join(", ")
-          : "";
-      setIoStatus(
-        !applyRes?.success
-          ? "主配置已导入，但插件设置未应用。建议重启管家。"
-          : `导入完成${appliedList ? ` (插件设置已写入: ${appliedList})` : ""}。建议重启管家以完全生效。`,
-        !applyRes?.success
-      );
+      setIoStatus("导入完成。建议重启管家以完全生效。", false);
     } catch (err) {
       setIoStatus(`导入失败: ${String(err)}`, true);
     } finally {
@@ -297,7 +283,7 @@ const initAboutSubPage = () => {
         );
         if (res && res.success) {
           setIoStatus(
-            `已导出: ${res.data.path} (插件设置 ${res.data.pluginSettingsCount} 个)`,
+            `已导出: ${res.data.path}`,
             false
           );
         } else if (res && res.error !== "CANCELED") {

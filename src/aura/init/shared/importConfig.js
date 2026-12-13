@@ -15,7 +15,7 @@ function merge(defaultValue, value) {
   if (isObject(defaultValue)) {
     if (!isObject(value)) throw new Error("INVALID_CONFIG_STRUCTURE");
     const entries = Object.entries(defaultValue);
-    if (!entries.length) return copyJson(value); // Dynamic maps, e.g. plugin permissions.
+    if (!entries.length) return copyJson(value); // Preserve entries in dynamic maps.
     return Object.fromEntries(entries.map(([key, entry]) => [
       key, has(value, key) ? merge(entry, value[key]) : copyJson(entry),
     ]));

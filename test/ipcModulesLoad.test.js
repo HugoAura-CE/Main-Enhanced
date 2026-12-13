@@ -45,8 +45,6 @@ const LOADERS = {
     require("../src/aura/init/main/ipcModules/auditIpcHandler"),
   "auraUpdateIpcHandler.js": () =>
     require("../src/aura/init/main/ipcModules/auraUpdateIpcHandler"),
-  "pluginIpcHandler.js": () =>
-    require("../src/aura/init/main/ipcModules/pluginIpcHandler"),
 };
 
 /** 在 node_modules 下放置极简 electron 桩 (幂等) */
@@ -127,14 +125,11 @@ test("全部 IPC 模块可真实加载并完成注册 (抓相对路径/依赖错
 
 const runLoadCheck = () => {
   // 目录里的模块必须全部登记在 LOADERS 里, 防止新模块漏测
-  // (插件模块仅存在于插件分支: 按磁盘实际存在的文件过滤后比对)
   const onDisk = fs
     .readdirSync(MODULES_DIR)
     .filter((f) => f.endsWith(".js") && !f.endsWith(".test.js"))
     .sort();
-  const mapped = Object.keys(LOADERS)
-    .filter((f) => fs.existsSync(path.join(MODULES_DIR, f)))
-    .sort();
+  const mapped = Object.keys(LOADERS).sort();
   assert.deepEqual(
     onDisk,
     mapped,

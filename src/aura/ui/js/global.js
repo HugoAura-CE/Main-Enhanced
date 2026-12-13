@@ -249,44 +249,5 @@
     });
   })();
 
-  /* ===== 渲染层插件加载 (ui 类型, 详见 pluginIpcHandler/pluginManager) ===== */
-  (async () => {
-    try {
-      if (!global.ipcRenderer)
-        global.ipcRenderer = require("electron").ipcRenderer;
 
-      const res = await global.ipcRenderer.invoke("$aura.plugin.list");
-      if (!res || !res.success) return;
-
-      let auraDir = (global.__HUGO_AURA__ && global.__HUGO_AURA__.auraDir) || "";
-      if (!auraDir) {
-        const syncRes = global.ipcRenderer.sendSync("$aura.base.getAuraDirSync");
-        auraDir = (syncRes && syncRes.data) || "";
-      }
-      if (!auraDir) return;
-
-      const nodePath = require("path");
-      for (const item of res.data || []) {
-        if (item.type !== "ui" || item.enabled !== true) continue;
-        try {
-          // 插件代码与 Aura 同权限运行 (无沙箱), 启用开关在插件管理页
-          const instance = require(
-            nodePath.join(auraDir, "plugins", item.id, item.main)
-          );
-          if (instance && typeof instance.onLoad === "function") {
-            instance.onLoad({
-              manifest: item,
-              auraVersion: global.__HUGO_AURA__ && global.__HUGO_AURA__.version,
-              ipcRenderer: global.ipcRenderer,
-            });
-          }
-          console.log(`[HugoAura / UIPlugin] Loaded: ${item.id} v${item.version}`);
-        } catch (err) {
-          console.error(`[HugoAura / UIPlugin] Failed to load ${item.id}:`, err);
-        }
-      }
-    } catch (err) {
-      console.error("[HugoAura / UIPlugin] Plugin bootstrap failed:", err);
-    }
-  })();
 })();

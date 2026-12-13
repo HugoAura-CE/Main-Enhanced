@@ -119,11 +119,6 @@
     "telemetry": {
       "enabled": false
     },
-    "plugins": {
-      "enabled": {},
-      "permissions": {},
-      "meta": {}
-    },
     "appearance": {
       "appBar": {
         "actionBtnsOnRight": false

@@ -157,10 +157,6 @@ global.__HUGO_AURA_UI_FUNCTIONS__.config = {
           }, 500);
         }
         break;
-      case "plugins":
-        preserveOperationIdx = 2;
-        pendingSubPageId = "Aura.UI.Assistant.Config.Plugins";
-        break;
       case "preferences":
         preserveOperationIdx = 3;
         pendingSubPageId = "Aura.UI.Assistant.Config.Preferences";

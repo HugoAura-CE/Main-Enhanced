@@ -22,6 +22,13 @@ test("invalid configuration structure and unusable enabled password are rejected
   }
 });
 
+test("导入旧配置时移除未合并功能的设置", () => {
+  const config = normalizeImportedConfig({
+    auraSettings: { plugins: { enabled: { example: true } } },
+  });
+  assert.equal(Object.hasOwn(config.auraSettings, "plugins"), false);
+});
+
 test("preload imports once and only updates the live config after disk success", async () => {
   const live = normalizeImportedConfig({ devTools: false });
   const imported = normalizeImportedConfig({ devTools: true });
