@@ -15,6 +15,9 @@
       "showDirectUnlock": false,
       "clickBtnToExit": true,
       "disableKeyboardHook": false,
+      "disablePasswordUnlock": false,
+      "passwordOverrideEnabled": false,
+      "passwordOverrideHash": "",
       "authRewriteType": "customActivationCode",
       "noActivationCodeReset": false,
       "customActivationCode": {

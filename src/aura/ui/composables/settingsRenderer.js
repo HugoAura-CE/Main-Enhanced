@@ -441,6 +441,10 @@ const renderNormalSettingsItem = (entry, formEl) => {
     const evtListener = (event) => {
       if (!entry.associateVal.includes(event.detail.path.join("."))) return;
       const cls = entryContainerEl.classList;
+      if (entry.type === "switch") {
+        const input = entryOperationArea.querySelector('input[type="checkbox"]');
+        if (input) input.checked = Boolean(entry.valueGetter());
+      }
       const isShow = entry.auraIf();
       isShow
         ? cls.remove("aura-settings-entry-hidden")

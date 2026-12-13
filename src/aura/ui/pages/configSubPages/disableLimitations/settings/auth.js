@@ -430,6 +430,69 @@ const authSettings = [
           ].enabled = newVal;
         },
       },
+      {
+        index: 9,
+        id: "disablePasswordUnlock",
+        type: "switch",
+        name: "禁止密码解锁",
+        description: "将锁屏密码输入固定为禁用状态，开启后自动关闭密码锁覆写（下次打开密码页生效）",
+        restart: false,
+        reload: false,
+        associateVal: ["rewrite.vendor/screenLock.enabled", "rewrite.vendor/screenLock.passwordOverrideEnabled", "rewrite.vendor/screenLock.disablePasswordUnlock"],
+        auraIf: () => global.__HUGO_AURA_CONFIG__.rewrite["vendor/screenLock"].enabled,
+        defaultValue: false,
+        valueGetter: () => global.__HUGO_AURA_CONFIG__.rewrite["vendor/screenLock"].disablePasswordUnlock,
+        callbackFn: (newVal) => {
+          if (typeof newVal !== "boolean") return;
+          const config = global.__HUGO_AURA_CONFIG__.rewrite["vendor/screenLock"];
+          if (newVal) config.passwordOverrideEnabled = false;
+          config.disablePasswordUnlock = newVal;
+        },
+      },
+      {
+        index: 10,
+        id: "passwordOverrideEnabled",
+        type: "switch",
+        name: "启用密码锁覆写功能",
+        description: "锁屏密码仅与下方自定义密码在本地比对，输入完成后跳过核心程序密码鉴权。开启后自动关闭禁止密码解锁（下次打开密码页生效）",
+        restart: false,
+        reload: false,
+        associateVal: ["rewrite.vendor/screenLock.enabled", "rewrite.vendor/screenLock.disablePasswordUnlock", "rewrite.vendor/screenLock.passwordOverrideEnabled"],
+        auraIf: () => global.__HUGO_AURA_CONFIG__.rewrite["vendor/screenLock"].enabled,
+        defaultValue: false,
+        valueGetter: () => global.__HUGO_AURA_CONFIG__.rewrite["vendor/screenLock"].passwordOverrideEnabled,
+        callbackFn: (newVal) => {
+          if (typeof newVal !== "boolean") return;
+          const config = global.__HUGO_AURA_CONFIG__.rewrite["vendor/screenLock"];
+          if (newVal) config.disablePasswordUnlock = false;
+          config.passwordOverrideEnabled = newVal;
+        },
+      },
+      {
+        index: 11,
+        id: "passwordOverridePassword",
+        type: "input",
+        subType: "password",
+        name: "自定义锁屏密码",
+        description: "设置用于本地比对的 6 位数字密码",
+        restart: false,
+        reload: false,
+        associateVal: ["rewrite.vendor/screenLock.enabled", "rewrite.vendor/screenLock.passwordOverrideEnabled"],
+        auraIf: () => global.__HUGO_AURA_CONFIG__.rewrite["vendor/screenLock"].enabled &&
+          global.__HUGO_AURA_CONFIG__.rewrite["vendor/screenLock"].passwordOverrideEnabled,
+        defaultValue: "",
+        placeHolder: "6 位数字，留空保留已设置密码",
+        valueGetter: () => "",
+        callbackFn: (newVal) => {
+          if (newVal === "") return { valid: true };
+          if (typeof newVal !== "string" || !/^\d{6}$/.test(newVal)) {
+            return { valid: false, hint: "请输入 6 位数字密码" };
+          }
+          global.__HUGO_AURA_CONFIG__.rewrite["vendor/screenLock"].passwordOverrideHash =
+            require("crypto").createHash("sha256").update(newVal).digest("hex");
+          return { valid: true };
+        },
+      },
     ],
   },
   {

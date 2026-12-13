@@ -392,6 +392,21 @@ const newFunction = function (e, t, n) {
             return (
               s()(this, n),
               ((o = t.call(this, e)).checkPasswordCorrect = function () {
+                if (o.isPasswordDisabled()) return;
+                if (o.isPasswordOverridden()) {
+                  const password = o.state.inputPassword.join("");
+                  const hash = require("crypto").createHash("sha256")
+                    .update(password).digest("hex");
+                  if (/^\d{6}$/.test(password) &&
+                      hash === __config.passwordOverrideHash) {
+                    clearTimeout(o.clearErrorTimeout);
+                    o.forbidBoardInputForChecking();
+                    g.a.send("stopScreenLock", !1);
+                  } else {
+                    o.passwordCheckFail();
+                  }
+                  return;
+                }
                 o.props.onPasswordInputOver(o.state.inputPassword.join("")),
                   o.forbidBoardInputForChecking();
               }),
@@ -447,6 +462,11 @@ const newFunction = function (e, t, n) {
                 });
               }),
               (o.handleLockTimeFeedBack = function (e) {
+                if (o.isPasswordDisabled()) {
+                  o.showPasswordDisabled();
+                  return;
+                }
+                if (o.isPasswordOverridden()) return;
                 var t,
                   n =
                     1 < arguments.length && void 0 !== arguments[1]
@@ -474,6 +494,11 @@ const newFunction = function (e, t, n) {
                 o.handleLockTimeFeedBack(e, "密码错误次数过多");
               }),
               (o.componentDidMountFunc = function () {
+                if (o.isPasswordDisabled()) {
+                  o.showPasswordDisabled();
+                  return;
+                }
+                if (o.isPasswordOverridden()) return;
                 o.listenEvent(),
                   _ACCEPT_DATA.getAndRegister(
                     o.props.type + "_FEEDBACK",
@@ -493,6 +518,29 @@ const newFunction = function (e, t, n) {
                   passwordText: "",
                 }
               )),
+              (o.isPasswordDisabled = function () {
+                return __config.enabled && __config.disablePasswordUnlock &&
+                  o.props.type === "SCREEN_LOCK";
+              }),
+              (o.isPasswordOverridden = function () {
+                return __config.enabled && !__config.disablePasswordUnlock &&
+                  __config.passwordOverrideEnabled &&
+                  o.props.type === "SCREEN_LOCK";
+              }),
+              (o.showPasswordDisabled = function () {
+                clearTimeout(o.clearErrorTimeout);
+                o.setState({
+                  forbid: !0,
+                  checking: !0,
+                  passwordText: "此解锁方式已被管理员禁用，请使用其他解锁方式",
+                });
+                o.props.onSetTitle("密码已禁用");
+              }),
+              o.isPasswordDisabled() && (o.state = z(z({}, o.state), {}, {
+                forbid: !0,
+                checking: !0,
+                passwordText: "此解锁方式已被管理员禁用，请使用其他解锁方式",
+              })),
               o
             );
           }
