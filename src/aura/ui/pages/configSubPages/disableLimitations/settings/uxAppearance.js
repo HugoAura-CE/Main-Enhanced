@@ -436,6 +436,26 @@ const uxAndAppearanceSettings = [
           ].enabled = newVal;
         },
       },
+      {
+        index: 1,
+        id: "keepLoginOnLock",
+        type: "switch",
+        name: "保留单点登录，仅手动退出",
+        description:
+          "开启后拦截管家的自动注销、锁屏注销和下发的注销消息，仅允许页面手动退出。云端或独立服务使令牌失效时仍需重新登录",
+        restart: false,
+        reload: false,
+        associateVal: [],
+        auraIf: () => true,
+        defaultValue: false,
+        valueGetter: () => {
+          return global.__HUGO_AURA_CONFIG__.auraSettings.keepLoginOnLock;
+        },
+        callbackFn: (newVal) => {
+          if (typeof newVal !== "boolean") return;
+          global.__HUGO_AURA_CONFIG__.auraSettings.keepLoginOnLock = newVal;
+        },
+      },
     ],
   },
 ];

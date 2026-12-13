@@ -86,6 +86,7 @@
     "disableScreenSaver": false,
     "fakeScreenSaverState": true,
     "disableWindowTopmost": false,
+    "keepLoginOnLock": false,
     "disableUpdate": false,
     "cloudUpdateIntercept": {
       "enabled": false,
