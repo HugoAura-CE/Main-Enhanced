@@ -20,6 +20,7 @@ const IPC_MODULE_STUBS = [
   "aikariIpcHandler",
   "auditIpcHandler",
   "auraUpdateIpcHandler",
+  "loginHistoryIpcHandler",
 ];
 
 /**

@@ -150,6 +150,12 @@ const __AURA_VERSION__ = "v0.3.2";
   const webpackHook = new WebpackHook();
   webpackHook.installHook(window, initialConfig);
 
+  // DOM 就绪时直接接收主进程的界面初始化，减少外部登录资源加载带来的等待。
+  require("../aura/init/rendererHook/earlyInjection").installEarlyInjection(
+    require("electron").ipcRenderer,
+    (source) => window.eval(source)
+  );
+
   // >>> Done <<< //
   console.log(`[HugoAura / AppHook / DONE] Hooks installed`);
   console.log(`[HugoAura / Preload / DONE] Preload done`);

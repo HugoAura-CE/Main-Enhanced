@@ -135,9 +135,11 @@ const buildIpcMain = (electron) => {
   const { applyAikariIpcHandler } = require("./ipcModules/aikariIpcHandler");
   const { applyAuditIpcHandler } = require("./ipcModules/auditIpcHandler");
   const { applyAuraUpdateIpcHandler } = require("./ipcModules/auraUpdateIpcHandler");
+  const { applyLoginHistoryIpcHandler } = require("./ipcModules/loginHistoryIpcHandler");
 
   ipcMain.handle("$aura.base.restartApplication", async () => {
     await require("../../mainProcess/hooks/auditWriter").flushAll();
+    await require("../../mainProcess/loginHistory").flushLoginHistory();
     app.relaunch();
     app.exit(0);
   });
@@ -149,6 +151,7 @@ const buildIpcMain = (electron) => {
   applyAikariIpcHandler(ipcMain);
   applyAuditIpcHandler(ipcMain);
   applyAuraUpdateIpcHandler(ipcMain);
+  applyLoginHistoryIpcHandler(ipcMain);
 };
 
 module.exports = { buildIpcMain };

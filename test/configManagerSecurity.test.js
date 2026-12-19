@@ -35,6 +35,11 @@ function harness(values = {}, child = childProcess, platform = process.platform)
     require(name) {
       if (name === "./registryManager") return Registry;
       if (name === "child_process") return child;
+      if (name === "../../utils/dpapi") {
+        const dpapiContext = { ...context, module: { exports: {} } };
+        vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/aura/utils/dpapi.js"), "utf8"), dpapiContext);
+        return dpapiContext.module.exports;
+      }
       return require(name);
     },
   };

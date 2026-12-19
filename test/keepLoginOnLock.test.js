@@ -141,8 +141,8 @@ test("原版账号控制器仅允许页面手动退出", () => {
 
 test("设置开关默认关闭并可读写", () => {
   const config = require("../src/aura/init/shared/default.json");
-  const { uxAndAppearanceSettings } = require("../src/aura/ui/pages/configSubPages/disableLimitations/settings/uxAppearance");
-  const setting = uxAndAppearanceSettings.flatMap((category) => category.child)
+  const { easiLoginSettings } = require("../src/aura/ui/pages/configSubPages/disableLimitations/settings/easiLogin");
+  const setting = easiLoginSettings.flatMap((category) => category.child)
     .find((item) => item.id === "keepLoginOnLock");
   const previous = global.__HUGO_AURA_CONFIG__;
   global.__HUGO_AURA_CONFIG__ = structuredClone(config);

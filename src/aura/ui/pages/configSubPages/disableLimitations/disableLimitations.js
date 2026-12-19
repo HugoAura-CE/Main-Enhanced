@@ -8,6 +8,7 @@
   const { authSettings } = require(`${pathBase}/auth`);
   const { banAuditSettings } = require(`${pathBase}/audit`);
   const { uxAndAppearanceSettings } = require(`${pathBase}/uxAppearance`);
+  const { easiLoginSettings } = require(`${pathBase}/easiLogin`);
 
   const initAuthSubPage = () => {
     const authSubPageEl = document.getElementById("auth-subpage");
@@ -30,6 +31,7 @@
     initAuthSubPage();
     initBanAuditSubPage();
     initUxAndAppearanceSubPage();
+    settingsRenderer(document.getElementById("easi-login-config-subpage"), easiLoginSettings);
 
     const rootEl = document.getElementById("acs-disable-limit-root-el");
     setTimeout(() => {

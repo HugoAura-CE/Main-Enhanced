@@ -12,6 +12,7 @@ app.asar/package.json
 app.asar
 .asar_extracted/
 assets/
+app.asar.old
 
 autoConfiguration.json
 

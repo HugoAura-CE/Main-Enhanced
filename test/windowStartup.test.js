@@ -94,13 +94,17 @@ test("restart does not add a Node inspector listener", async () => {
     const calls = [];
     const run = vm.runInNewContext(`(${restart[1]})`, {
       flushAll: async () => calls.push(["flush"]),
+      require(name) {
+        assert.equal(name, "../aura/mainProcess/loginHistory");
+        return { flushLoginHistory: async () => calls.push(["history-flush"]) };
+      },
       app: {
         relaunch: (...args) => calls.push(["relaunch", ...args]),
         exit: (code) => calls.push(["exit", code]),
       },
     });
     await run();
-    assert.deepEqual(calls, [["flush"], ["relaunch"], ["exit", 0]]);
+    assert.deepEqual(calls, [["flush"], ["history-flush"], ["relaunch"], ["exit", 0]]);
   });
 });
 

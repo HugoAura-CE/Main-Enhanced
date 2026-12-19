@@ -38,7 +38,8 @@ test("preload imports once and only updates the live config after disk success",
   const context = {
     window, module: { exports: {} }, console: { log() {} }, __dirname: "preload",
     require(name) {
-      if (name === "electron") return { ipcRenderer: { sendSync: () => ({ data: "test" }) } };
+      if (name === "electron") return { ipcRenderer: { sendSync: () => ({ data: "test" }), on() {} } };
+      if (name.endsWith("earlyInjection")) return require("../src/aura/init/rendererHook/earlyInjection");
       if (name.endsWith("eventBus")) return class {};
       if (name.endsWith("webpackHook")) return class { installHook() {} };
       if (name.endsWith("configManager")) return class {

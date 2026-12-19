@@ -7,6 +7,7 @@ const def = {
   targets: {
     "Aura.UI.Assistant.HeaderEntry": {
       active: true,
+      early: true,
       pageURI: "ui/pages/headerIcon/headerIcon.html",
       pageScript: "ui/pages/headerIcon/headerIcon.js",
       pageSelector: [
@@ -90,6 +91,8 @@ const def = {
     "ui/bootstrap/bootstrap.min.css",
   ],
   globalJS: [
+    "ui/js/pageGlobal/accountSwitcher.js",
+    "ui/js/pageGlobal/primaryAccountDisplay.js",
     "ui/js/global.js",
     "ui/js/aikariListener.js",
     "ui/bootstrap/bootstrap.bundle.min.js",

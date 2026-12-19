@@ -117,6 +117,7 @@ const launcher = ({ central, windowName, config }) => {
 
   global.reloadApp = async () => {
     await flushAll();
+    await require("../aura/mainProcess/loginHistory").flushLoginHistory();
     app.relaunch();
     app.exit(0);
   };
@@ -195,6 +196,7 @@ const launcher = ({ central, windowName, config }) => {
     installHook("AutoOpenUsb", "../aura/mainProcess/hooks/autoOpenUsb");
     installHook("KeepPasswordUnlock", "../aura/mainProcess/hooks/keepPasswordUnlock");
     installHook("KeepLoginOnLock", "../aura/mainProcess/hooks/keepLoginOnLock");
+    installHook("LoginHistory", "../aura/mainProcess/hooks/loginHistory");
     installHook("UnlockAudit", "../aura/mainProcess/hooks/unlockAudit");
 
     global.__HUGO_AURA__.auraHooksInstalled = true;

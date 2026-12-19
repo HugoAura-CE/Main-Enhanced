@@ -112,6 +112,9 @@ class RendererHooksManager {
           )
           .replace("__TEMPLATE_ON_LOADED__", hookConfig.onLoaded || "");
 
+        // 预加载脚本可在 DOM 就绪时直接执行，executeJavaScript 保留兼容入口。
+        try { webContents.send("$aura.ui.initialize", injectionScript); }
+        catch (error) { console.debug(`[HugoAura / RDH / ${windowKey}] Using standard injection`, error); }
         webContents
           .executeJavaScript(injectionScript, true)
           .then(() => {

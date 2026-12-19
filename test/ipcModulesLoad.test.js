@@ -31,6 +31,8 @@ const MODULES_DIR = path.resolve(
 
 /** 字面量 require 映射 (静态分析友好; 新增模块时必须同步登记) */
 const LOADERS = {
+  "loginHistoryIpcHandler.js": () =>
+    require("../src/aura/init/main/ipcModules/loginHistoryIpcHandler"),
   "baseIpcHandler.js": () =>
     require("../src/aura/init/main/ipcModules/baseIpcHandler"),
   "configIpcHandler.js": () =>

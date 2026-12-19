@@ -1,0 +1,293 @@
+@font-face {
+  font-family: AuraLoginIcons;
+  src: url("../layui/font/iconfont.woff2") format("woff2"),
+       url("../layui/font/iconfont.woff") format("woff");
+}
+#aura-login-tabs {
+  position: absolute;
+  top: 12px;
+  left: 24px;
+  right: 52px;
+  z-index: 101;
+  display: flex;
+  -webkit-app-region: no-drag;
+}
+#aura-login-tabs button {
+  padding: 6px 0;
+  margin-right: 20px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: white;
+  color: #62697a;
+  font: 14px "Microsoft YaHei", sans-serif;
+  cursor: pointer;
+}
+#aura-login-tabs button[aria-selected="true"] {
+  color: #385bdb;
+  border-bottom-color: #496bfa;
+}
+.aura-login-content > iframe {
+  top: calc(50% + 24px);
+  height: calc(100% - 80px);
+  max-height: 420px;
+}
+.aura-show-login-history > iframe,
+.aura-show-login-history > [class*="login__error__"] { visibility: hidden; }
+#aura-login-history [hidden],
+#aura-login-history[hidden],
+.aura-history-pin-dialog[hidden],
+.aura-history-reauth[hidden] { display: none; }
+#aura-login-history {
+  position: absolute;
+  z-index: 100;
+  top: 64px;
+  bottom: 20px;
+  left: 24px;
+  right: 24px;
+  box-sizing: border-box;
+  padding: 0;
+  background: white;
+  color: #2c3144;
+  font: 14px "Microsoft YaHei", sans-serif;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  -webkit-app-region: no-drag;
+}
+#aura-login-history .aura-history-heading {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 7px 14px;
+  min-height: 46px;
+  margin-bottom: 10px;
+  border-radius: 14px;
+  background: linear-gradient(110deg, #edf5ff, #eef0ff);
+}
+#aura-login-history .aura-history-heading h2 { flex: 1; min-width: 0; margin: 0; font-size: 17px; color: #203561; }
+.aura-history-heading[data-page-key="accounts"]::before,
+.aura-history-heading[data-page-key="features"]::after {
+  content: "";
+  width: 94px;
+  height: 48px;
+  background: url("../static/login-card.png") center / contain no-repeat;
+}
+#aura-login-history .aura-history-heading button { margin-bottom: 0; }
+#aura-login-history .aura-history-heading button:last-child { margin-right: 0; }
+#aura-login-history .aura-history-viewport { flex: 1; min-height: 0; overflow: auto; padding-right: 4px; }
+#aura-login-history .aura-history-page { min-width: 0; padding: 2px 3px 10px; overflow-wrap: break-word; }
+#aura-login-history .aura-history-feature-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-gap: 12px; }
+#aura-login-history .aura-history-page[hidden] { display: none; }
+#aura-login-history .aura-history-feature {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 74px;
+  padding: 10px;
+  margin: 0;
+  text-align: left;
+  line-height: 1.45;
+  border-radius: 12px;
+  color: #263758;
+  box-shadow: 0 2px 5px #294b9510;
+}
+#aura-login-tabs button::before,
+#aura-login-history button::before,
+#aura-login-history .aura-history-feature::after,
+.aura-history-heading h2::before,
+.aura-history-field.aura-search::before {
+  font: 17px/1 AuraLoginIcons;
+  vertical-align: -2px;
+  margin-right: 6px;
+}
+#aura-login-tabs button:first-child::before { content: "\e770"; }
+#aura-login-tabs button:last-child::before { content: "\e68d"; }
+.aura-history-back::before { content: "\e603"; }
+.aura-history-menu::before { content: "\e653"; }
+.aura-history-login::before { content: "\e683"; }
+.aura-history-manage::before { content: "\e716"; }
+[data-page-key="account"] { --glyph: "\e770"; }
+[data-page-key="password"] { --glyph: "\e683"; --tone: #405ee5; --tint: #edf1ff; }
+[data-page-key="csv"] { --glyph: "\e62d"; --tone: #088366; --tint: #e2f8f1; }
+[data-page-key="records"] { --glyph: "\e68d"; --tone: #a65b09; --tint: #fff3df; }
+[data-page-key="refresh"] { --glyph: "\e669"; --tone: #7551ca; --tint: #f1edff; }
+[data-page-key="pin"] { --glyph: "\e69a"; --tone: #7654d3; --tint: #f2edff; }
+[data-page-key="transfer"] { --glyph: "\e691"; --tone: #1674bd; --tint: #e4f4ff; }
+[data-page-key="backups"] { --glyph: "\e655"; --tone: #226acf; --tint: #e9f2ff; }
+[data-page-key="diagnostics"] { --glyph: "\e68c"; --tone: #d34f71; --tint: #ffecf1; }
+#aura-login-history .aura-history-feature::before,
+.aura-history-heading h2::before {
+  content: var(--glyph, none);
+  display: inline-block;
+  flex: none;
+  width: 34px;
+  line-height: 34px;
+  font-size: 20px;
+  margin-right: 9px;
+  border-radius: 10px;
+  text-align: center;
+  color: var(--tone, #375ee2);
+  background: var(--tint, white);
+}
+#aura-login-history .aura-history-feature::after { content: "\e602"; margin: 0 0 0 auto; font-size: 13px; color: #8393b0; }
+#aura-login-history p { color: #62697a; line-height: 1.6; }
+#aura-login-history .aura-history-row {
+  background: white;
+  border: 1px solid #e1e6ef;
+  border-radius: 12px;
+  padding: 10px 14px;
+  box-shadow: 0 2px 6px #294b950e;
+  margin-top: 12px;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+#aura-login-history .aura-history-row > p { margin: 6px 0; font-size: 12px; }
+#aura-login-history .aura-history-name { display: block; font-size: 15px; }
+.aura-history-profile { display: flex; align-items: center; }
+.aura-history-identity { flex: 1; min-width: 0; }
+#aura-login-history .aura-history-identity p { margin: 2px 0 0; font-size: 12px; }
+#aura-login-history .aura-history-identity .aura-history-tags { color: #4863be; }
+.aura-history-avatar {
+  position: relative;
+  height: 42px;
+  overflow: hidden;
+  flex: none;
+  width: 42px;
+  line-height: 42px;
+  margin-right: 12px;
+  text-align: center;
+  font-size: 18px;
+  font-weight: bold;
+  border-radius: 50%;
+  background: linear-gradient(130deg, #dceeff, #dfe0ff);
+  color: #394dc1;
+}
+#aura-login-history .aura-history-avatar img { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: block; width: 42px; height: 42px; max-width: none; margin: 0; border-radius: 50%; object-fit: cover; visibility: hidden; }
+#aura-login-history .aura-history-avatar.has-image img { visibility: visible; }
+.aura-history-row:nth-of-type(even) .aura-history-avatar { background: #def7f2; color: #107566; }
+.aura-history-health { font-size: 12px; margin-left: 8px; padding: 4px 8px; border-radius: 14px; color: #536581; background: #f1f5fa; }
+.aura-history-health[data-state="ok"] { color: #086950; background: #e2f8f0; }
+.aura-history-health[data-state="expired"], .aura-history-health[data-state="error"] { color: #a4491e; background: #fff1de; }
+#aura-login-history .aura-history-row .aura-history-actions { margin: 8px 0 0; align-items: stretch; }
+#aura-login-history .aura-history-row button { flex: 0 0 auto; margin: 0 10px 10px 0; }
+#aura-login-history .aura-history-row .aura-history-login { flex: 1; }
+#aura-login-history .aura-history-icon-action { padding: 6px 9px; font-size: 12px; min-height: 32px; }
+#aura-login-history .aura-history-icon-action::before { margin-right: 5px; }
+#aura-login-history [data-icon="remove"]::before {
+  content: ""; display: inline-block; width: 20px; height: 20px; vertical-align: middle;
+  background: linear-gradient(currentColor, currentColor) 2px 2px / 2px 16px no-repeat,
+    linear-gradient(currentColor, currentColor) 2px 2px / 8px 2px no-repeat,
+    linear-gradient(currentColor, currentColor) 2px 16px / 8px 2px no-repeat,
+    linear-gradient(currentColor, currentColor) 8px 9px / 11px 2px no-repeat;
+}
+#aura-login-history [data-icon="remove"]::after {
+  content: ""; position: absolute; width: 6px; height: 6px;
+  border-top: 2px solid currentColor; border-right: 2px solid currentColor;
+  transform: rotate(45deg); left: 20px; top: 12px;
+}
+#aura-login-history [data-icon="edit"]::before { content: "\e642"; }
+#aura-login-history [data-icon="check"]::before { content: "\e605"; }
+#aura-login-history [data-icon="refresh"]::before { content: "\e669"; }
+#aura-login-history [data-icon="reauth"]::before { content: "\e770"; }
+#aura-login-history [data-icon="password"]::before { content: "\e673"; }
+#aura-login-history [data-icon="primary"]::before { content: "\e658"; }
+#aura-login-history [data-icon="export"]::before { content: "\e67d"; }
+#aura-login-history [data-icon="import"]::before { content: "\e67c"; }
+#aura-login-history [data-icon="remove"] { position: relative; color: #b43737; margin-left: auto; }
+#aura-login-history .aura-history-row .aura-history-editor { margin-top: 4px; }
+.aura-history-empty { padding-top: 90px; text-align: center; background: url("../static/login-card.png") center top / 150px auto no-repeat; }
+#aura-login-history button,
+.aura-history-pin-dialog button {
+  border: 1px solid #d4dceb;
+  border-radius: 9px;
+  padding: 8px 12px;
+  background: white;
+  color: #3c5274;
+  cursor: pointer;
+  margin: 0 10px 10px 0;
+  min-height: 34px;
+  font: inherit;
+}
+#aura-login-history button:enabled:hover, .aura-history-pin-dialog button:hover { border-color: #89a6fc; background: #f6f9ff; }
+#aura-login-history .aura-history-login { background: #405fe2; color: white; border-color: #405fe2; }
+#aura-login-history .aura-history-login:enabled:hover { background: #304bc6; }
+#aura-login-history .aura-history-menu { color: #354fcc; border-color: #dce4ff; }
+#aura-login-history :focus-visible, #aura-login-tabs button:focus-visible { outline: 2px solid #6489ff; outline-offset: 1px; }
+#aura-login-history button:disabled { opacity: .55; cursor: wait; }
+#aura-login-history .aura-history-status { margin: 0 0 10px; font-size: 13px; color: #3e527c; max-height: 64px; overflow: auto; overflow-wrap: break-word; }
+#aura-login-history .aura-history-status.is-error { color: #b43737; }
+#aura-login-history .aura-history-status:empty { display: none; }
+.aura-history-actions { display: flex; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+.aura-history-field { display: block; margin: 0 0 14px; line-height: 1.6; }
+.aura-history-field input,
+.aura-history-field select,
+.aura-history-field textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 6px;
+  border: 1px solid #d4dceb;
+  border-radius: 9px;
+  padding: 8px 10px;
+  font: inherit;
+  color: #2c3144;
+  background: white;
+}
+#aura-login-history .aura-search { position: relative; margin-bottom: 10px; font-size: 0; }
+.aura-history-field.aura-search::before { content: "\e615"; position: absolute; left: 12px; top: 11px; color: #66799a; pointer-events: none; }
+#aura-login-history .aura-search input { font-size: 14px; line-height: 22px; margin: 0; padding-left: 38px; background: #f7f9fd; }
+#aura-login-history [data-page="accounts"] > .aura-history-actions { margin: 0; font-size: 13px; }
+#aura-login-history [data-page="accounts"] > .aura-history-actions button { flex: 1 0 auto; }
+#aura-login-history [data-page="accounts"] > .aura-history-actions button:nth-child(3),
+#aura-login-history [data-page="accounts"] > .aura-history-actions button:last-child { margin-right: 0; }
+#aura-login-history [data-page="accounts"] > .aura-history-actions p { margin: 0 10px 10px 0; }
+#aura-login-history h3 { margin: 6px 0; font-size: 14px; }
+#aura-login-history .aura-history-times { white-space: pre-line; }
+#aura-login-history .aura-history-row[draggable="true"] { cursor: grab; }
+#aura-login-history .aura-history-backup { border-bottom: 1px solid #e1e6ef; padding: 10px 0; }
+#aura-login-history .aura-history-field textarea { resize: vertical; min-height: 88px; }
+#aura-login-history .aura-history-checkbox { display: flex; align-items: center; margin: 14px 0; }
+#aura-login-history .aura-history-checkbox input { order: -1; margin: 0 8px 0 0; }
+#aura-login-history .aura-history-editor { border-top: 1px solid #e1e6ef; padding-top: 14px; }
+#aura-login-history .aura-history-records { max-height: 240px; overflow: auto; font-size: 12px; }
+#aura-login-history .aura-history-records p { white-space: pre-line; border-bottom: 1px solid #e1e6ef; padding-bottom: 10px; }
+.aura-history-pin-dialog {
+  position: absolute;
+  z-index: 200;
+  top: 64px;
+  left: 24px;
+  right: 24px;
+  padding: 24px;
+  border: 1px solid #d4dceb;
+  border-radius: 8px;
+  box-shadow: 0 8px 30px #0002;
+  background: white;
+  font: 14px "Microsoft YaHei", sans-serif;
+  -webkit-app-region: no-drag;
+}
+.aura-history-pin-dialog h2 { font-size: 18px; margin: 0 0 20px; }
+.aura-history-reauth {
+  position: absolute;
+  top: 46px;
+  left: 24px;
+  right: 24px;
+  margin: 4px 0;
+  color: #62697a;
+  font: 12px "Microsoft YaHei", sans-serif;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.aura-show-login-history .aura-history-reauth { display: none; }
+
+#aura-login-history .aura-history-row { position: relative; }
+#aura-login-history .aura-history-profile { padding-right: 34px; }
+#aura-login-history .aura-history-row .aura-history-membership {
+  position: absolute; top: 12px; right: 12px; width: 28px; min-height: 28px;
+  padding: 0; margin: 0; font-size: 22px; line-height: 26px;
+}
+#aura-login-history .aura-history-divider {
+  border-top: 1px solid #d4dceb; padding: 16px 0 6px; margin: 12px 0 4px;
+  font-size: 14px; color: #536581;
+}
+#aura-login-history .aura-history-account-details { font-size: 12px; color: #66799a; margin: 10px 0; }

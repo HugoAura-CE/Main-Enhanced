@@ -9,6 +9,7 @@ interface UIHookTarget {
   pageCSS?: string;
   childs?: Record<AuraElementUID, UIHookTarget>;
   revive?: boolean;
+  early?: boolean;
 }
 
 type AuraElementUID = string;

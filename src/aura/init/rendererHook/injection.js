@@ -1,4 +1,5 @@
 (() => {
+  if (window.__HUGO_AURA_LOADER__) return;
   const findElement = (selectors) => {
     const selectorList = Array.isArray(selectors) ? selectors : [selectors];
 
@@ -59,6 +60,7 @@
     const moduleResources = new Map();
     const pendingLoads = new Map();
     const globalScripts = new Set();
+    let globalReady = Promise.resolve();
 
     const flattenTargets = (targets, parentKey = "") => {
       const flattened = {};
@@ -141,15 +143,16 @@
 
     const loadGlobalJS = async () => {
       const scripts = "__TEMPLATE_GLOBAL_JS__";
-      for (const scriptPath of scripts) {
+      await Promise.all(scripts.map(async (scriptPath) => {
         try {
           const script = document.createElement("script");
+          script.async = false;
           script.src = `../../aura/${scriptPath}`;
-          document.body.appendChild(script);
           globalScripts.add(script);
           await new Promise((resolve, reject) => {
             script.onload = resolve;
             script.onerror = reject;
+            document.body.appendChild(script);
           });
           console.log(
             `[HugoAura / UI / Global] Loaded global script: ${scriptPath}`
@@ -160,7 +163,7 @@
             err
           );
         }
-      }
+      }));
     };
 
     const loadResources = async (resources, type, moduleKey, owned) => {
@@ -229,6 +232,8 @@
           insertElement(target, container, config.selectorMode);
 
           if (config.pageScript && !isRevive) {
+            if (!config.early) await globalReady;
+            if (!isCurrent()) return;
             await loadResources(config.pageScript, "js", moduleKey, resources);
           }
           if (!isCurrent()) return;
@@ -356,13 +361,10 @@
 
     const initialLoad = async () => {
       try {
-        await loadGlobalJS();
-
-        for (const [key, config] of Object.entries(flatModules)) {
-          if (config.active) {
-            await loader.loadModule(key);
-          }
-        }
+        globalReady = loadGlobalJS();
+        await Promise.all(Object.entries(flatModules).filter(([, config]) => config.active)
+          .map(([key]) => loader.loadModule(key)));
+        await globalReady;
       } catch (err) {
         console.error("[HugoAura / UI / Error] Initial load failed:", err);
       }
