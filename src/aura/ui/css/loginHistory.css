@@ -107,7 +107,6 @@
 .aura-history-login::before { content: "\e683"; }
 .aura-history-manage::before { content: "\e716"; }
 [data-page-key="account"] { --glyph: "\e770"; }
-[data-page-key="password"] { --glyph: "\e683"; --tone: #405ee5; --tint: #edf1ff; }
 [data-page-key="csv"] { --glyph: "\e62d"; --tone: #088366; --tint: #e2f8f1; }
 [data-page-key="records"] { --glyph: "\e68d"; --tone: #a65b09; --tint: #fff3df; }
 [data-page-key="refresh"] { --glyph: "\e669"; --tone: #7551ca; --tint: #f1edff; }
@@ -189,12 +188,14 @@
 #aura-login-history [data-icon="check"]::before { content: "\e605"; }
 #aura-login-history [data-icon="refresh"]::before { content: "\e669"; }
 #aura-login-history [data-icon="reauth"]::before { content: "\e770"; }
-#aura-login-history [data-icon="password"]::before { content: "\e673"; }
 #aura-login-history [data-icon="primary"]::before { content: "\e658"; }
 #aura-login-history [data-icon="export"]::before { content: "\e67d"; }
 #aura-login-history [data-icon="import"]::before { content: "\e67c"; }
 #aura-login-history [data-icon="remove"] { position: relative; color: #b43737; margin-left: auto; }
 #aura-login-history .aura-history-row .aura-history-editor { margin-top: 4px; }
+#aura-login-history .aura-history-toolbar { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-gap: 8px; }
+#aura-login-history .aura-history-toolbar > button { margin: 0; padding: 8px 3px; font-size: 12px; }
+#aura-login-history .aura-history-toolbar > .aura-history-group-status { grid-column: 1 / 4; margin: 0; }
 .aura-history-empty { padding-top: 90px; text-align: center; background: url("../static/login-card.png") center top / 150px auto no-repeat; }
 #aura-login-history button,
 .aura-history-pin-dialog button {
@@ -291,3 +292,5 @@
   font-size: 14px; color: #536581;
 }
 #aura-login-history .aura-history-account-details { font-size: 12px; color: #66799a; margin: 10px 0; }
+#aura-login-history .aura-history-logged-in { padding: 8px 12px; margin: 0 10px 10px 0; color: #237246; background: #edf8f1; border-radius: 8px; }
+#aura-login-history [data-mode="native"] .aura-history-profile { padding-right: 0; }

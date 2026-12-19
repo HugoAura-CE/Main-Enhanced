@@ -1,5 +1,6 @@
 const { withRetry, resolveModule, resolveByScan } = require("./retryHook");
 const { getLoginHistory } = require("../loginHistory");
+const { createHash } = require("crypto");
 
 const isAccount = (value) => value &&
   ["handleLogin", "handleLogout", "onMessage"].every((name) => typeof value[name] === "function");
@@ -12,15 +13,33 @@ const hookFunc = (central) => {
     if (account.__auraLoginHistory) return true;
     const history = getLoginHistory();
     history.account = account;
-    history.restoreNativeSso = (user) => {
+    // 在本次进程内保留操作摘要，迟到或重复回执仍属于原操作。
+    const localOperations = new Set();
+    const operationKey = (user, operation) => createHash("sha256")
+      .update(JSON.stringify([operation, String(user?.userId).trim(), user?.token || ""])).digest("hex");
+    const rememberOperation = (user, operation) => {
+      if (user?.userId != null) localOperations.add(operationKey(user, operation));
+    };
+    const sendNativeSso = (user, operation) => {
       let send = resolveModule(central, 351);
       const isSender = (value) => typeof value === "function" &&
         String(value).includes("/forward/SeewoHugoHttp/api/v1/login/info");
       if (!isSender(send)) send = resolveByScan(central,
         ["/forward/SeewoHugoHttp/api/v1/login/info"], isSender)?.mod;
       if (!isSender(send)) throw new Error("原生单账号登录接口尚未就绪");
-      send({ operation: "login", userId: user.userId, token: user.token,
+      rememberOperation(user, operation);
+      return send({ operation, userId: user.userId, token: user.token,
         nickName: user.nickName, userName: user.userName, photoUrl: user.photoUrl || "", extend: "" });
+    };
+    history.restoreNativeSso = (user) => sendNativeSso(user, "login");
+    history.logoutNativeSso = (user) => sendNativeSso(user, "logout");
+    history.logoutCurrentAccount = () => {
+      const context = resolveModule(central, 278);
+      if (typeof context?.resolve !== "function") throw new Error("页面退出登录接口尚未就绪");
+      const manualLogout = resolveModule(central, context.resolve("./pcUserLogout.js"));
+      if (typeof manualLogout !== "function") throw new Error("页面退出登录接口尚未就绪");
+      rememberOperation(account.message, "logout");
+      return manualLogout();
     };
     history.start();
     const eventBus = typeof global === "undefined" ? null : global.__HUGO_AURA_EVENT_BUS__;
@@ -31,14 +50,21 @@ const hookFunc = (central) => {
     const originalLogin = account.handleLogin;
     const originalLogout = account.handleLogout;
     const originalMessage = account.onMessage;
-    const removeLoggedOutAccount = (userId, current) => {
-      if (!userId || current || !history.sso || !history.isEnabled()) return;
-      // 保留登录钩子拦截的自动退出仍有 message。页面实际退出后清除记录，避免重新发布。
+    history.restoreAccountDisplay = (user) => {
+      if (["userId", "token", "nickName", "userName", "photoUrl"].every((key) =>
+        String(account.message?.[key] || "") === String(user[key] || ""))) return;
+      return originalMessage.call(account, { url: "/message/user/login/info", data: { ...user, operation: "login" } });
+    };
+    const deactivateLoggedOutAccount = (userId, current) => {
+      if (!userId || current || !history.isEnabled()) return;
+      if (history.removingAccounts?.has(String(userId))) return;
+      // 被登录保护拦截时仍保留 message，实际退出只停用账号并清理 SSO。
       void history.remove(String(userId)).catch(() => {
         history.lastError = "清理已退出账号失败，请在历史账号中重试";
       });
     };
     account.handleLogin = function (...args) {
+      rememberOperation(args[0], "login");
       const result = originalLogin.apply(this, args);
       history.capture(this.message);
       return result;
@@ -47,24 +73,31 @@ const hookFunc = (central) => {
       // 包在保留登录 hook 外面，实际退出或正在校验时都取消待完成的快捷登录。
       history.revision++;
       const userId = this.message?.userId;
+      rememberOperation(this.message, "logout");
       const result = originalLogout.apply(this, args);
-      removeLoggedOutAccount(userId, this.message);
+      deactivateLoggedOutAccount(userId, this.message);
       return result;
     };
     account.onMessage = function (message, ...args) {
+      const accountMessage = message?.url === "/message/user/login/info";
+      const operation = message?.data?.operation;
+      if (accountMessage && localOperations.has(operationKey(message.data, operation))) return;
+      // 原生控制器会无条件处理 logout，先隔离其他身份的退出通知。
+      if (accountMessage && operation === "logout" && message.data.userId != null &&
+          String(message.data.userId).trim() !== String(this.message?.userId).trim()) return;
       const userId = this.message?.userId;
       const result = originalMessage.call(this, message, ...args);
       if (message?.url === "/message/user/login/info") {
-        if (message.data?.operation === "login") history.capture(this.message);
+        if (message.data?.operation === "login") history.capture(this.message, "cloud");
         if (message.data?.operation === "logout") {
           history.revision++;
-          removeLoggedOutAccount(userId, this.message);
+          deactivateLoggedOutAccount(userId, this.message);
         }
       }
       return result;
     };
     account.__auraLoginHistory = true;
-    if (account.message?.token) history.capture(account.message);
+    if (account.message?.token) history.capture(account.message, "cloud");
     return true;
   }, { label: "LoginHistory" })();
 };

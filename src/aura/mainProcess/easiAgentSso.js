@@ -2,6 +2,7 @@ const http = require("http");
 const { createHash } = require("crypto");
 
 const OWN_APP_ID = /^HugoAura[0-9a-f]{64}$/;
+const NATIVE_APP_ID = "SeewoService";
 const appIdFor = (userId) => `HugoAura${createHash("sha256").update(userId, "utf8").digest("hex")}`;
 
 // easi_agent_client.dll 探测 24300～24304。连接回环地址，保留原生域名和 Referer。
@@ -81,7 +82,8 @@ class EasiAgentSso {
       if (entry.health !== "ok" || !entry.token || entry.needsCredentials || entry.userId.startsWith("password:")) continue;
       const appId = appIdFor(entry.userId);
       // 原生管家已发布同一身份和凭据时复用该条目，避免客户端显示重复账号。
-      const native = accounts.find((account) => !OWN_APP_ID.test(account.pt_appid) &&
+      const native = accounts.find((account) => account.pt_appid === NATIVE_APP_ID &&
+        String(account.pt_userid) === entry.userId) || accounts.find((account) => !OWN_APP_ID.test(account.pt_appid) &&
         /^[A-Za-z0-9]+$/.test(account.pt_appid) && String(account.pt_userid) === entry.userId);
       if (native) {
         const detail = await this.request(port, "GET", `/getData/SSOLOGIN/${native.pt_appid}`);
@@ -91,6 +93,7 @@ class EasiAgentSso {
           published++;
           continue;
         }
+        if (native.pt_appid === NATIVE_APP_ID) throw new Error("原生账号凭据尚未更新，请重试同步");
       }
       const existing = accounts.find((account) => account.pt_appid === appId);
       const detail = existing ? await this.request(port, "GET", `/getData/SSOLOGIN/${appId}`) : null;
@@ -113,6 +116,9 @@ class EasiAgentSso {
     }
     if (!await isCurrent()) return { cancelled: true };
     const confirmed = await this.readAccounts(port);
+    if (confirmed.some((entry) => OWN_APP_ID.test(entry.pt_appid) && !desired.has(entry.pt_appid))) {
+      throw new Error("多账号记录尚未清理完成");
+    }
     for (const entry of selected.filter((account) => account.health === "ok" && account.token &&
       !account.needsCredentials && !account.userId.startsWith("password:"))) {
       const appId = publishedIds.get(entry.userId);
@@ -130,8 +136,7 @@ class EasiAgentSso {
     if (primary) {
       const matchesPrimary = async (entries) => {
         for (const entry of entries) {
-          if (OWN_APP_ID.test(entry.pt_appid) || !/^[A-Za-z0-9]+$/.test(entry.pt_appid) ||
-              String(entry.pt_userid) !== primary.userId) continue;
+          if (entry.pt_appid !== NATIVE_APP_ID || String(entry.pt_userid) !== primary.userId) continue;
           const detail = await this.request(port, "GET", `/getData/SSOLOGIN/${entry.pt_appid}`);
           if (detail?.pt_token === primary.token) return true;
         }
@@ -167,6 +172,47 @@ class EasiAgentSso {
       throw new Error("多账号记录尚未清理完成");
     }
     return { published: primary ? 1 : 0, selected: primary ? 1 : 0, checkedAt: Date.now() };
+  }
+
+  async removeAccount(userId, logoutNative) {
+    const { port, accounts } = await this.discover();
+    if (accounts.some((entry) => entry.pt_appid === NATIVE_APP_ID && String(entry.pt_userid) === userId)) {
+      if (typeof logoutNative !== "function") throw new Error("原生退出登录接口尚未就绪");
+      await logoutNative();
+      let cleared = false;
+      for (let attempt = 0; attempt < 10; attempt++) {
+        if (!(await this.readAccounts(port)).some((entry) =>
+          entry.pt_appid === NATIVE_APP_ID && String(entry.pt_userid) === userId)) {
+          cleared = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      if (!cleared) throw new Error("原生账号尚未退出，请稍后重试");
+    }
+    if (accounts.some((entry) => entry.pt_appid === appIdFor(userId))) {
+      await this.request(port, "DELETE", "/deleteData", { pt_type: "SSOLOGIN", pt_appid: appIdFor(userId) });
+    }
+    if ((await this.readAccounts(port)).some((entry) =>
+      entry.pt_appid === appIdFor(userId) ||
+      (entry.pt_appid === NATIVE_APP_ID && String(entry.pt_userid) === userId))) {
+      throw new Error("账号单点登录信息尚未清理完成，请重试");
+    }
+  }
+
+  async clearNative(logoutNative, isCurrent) {
+    const { port, accounts } = await this.discover();
+    if (!await isCurrent()) return { cancelled: true };
+    const native = accounts.find((entry) => entry.pt_appid === NATIVE_APP_ID);
+    if (!native) return {};
+    if (typeof logoutNative !== "function") throw new Error("原生退出登录接口尚未就绪");
+    const detail = await this.request(port, "GET", `/getData/SSOLOGIN/${NATIVE_APP_ID}`);
+    if (!await isCurrent()) return { cancelled: true };
+    await this.removeAccount(String(native.pt_userid), () => logoutNative({
+      userId: String(native.pt_userid), token: detail.pt_token,
+      nickName: native.pt_nickname || "", userName: native.pt_username || "", photoUrl: native.pt_photourl || "",
+    }));
+    return {};
   }
 }
 

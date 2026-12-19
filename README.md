@@ -3,7 +3,7 @@
 <h1 align="center">HugoAura<br/>Enhanced</h1>
 <h4 align="center">下一代希沃管家注入式修改方案</h4>
 <div align="center">
-  <a href="https://github.com/HugoAura-CE/Main-Enhanced">首页</a> · <a href="https://hugoaura.pages.dev/about">关于 (WIP)</a> · <a href="https://hugoaura.pages.dev/">文档</a> ·<a href="https://github.com/HugoAura-CE/Main-Enhanced/issues">反馈</a> · <a href="https://forum.smart-teach.cn/t/hugoaura">社区</a>
+  <a href="https://github.com/HugoAura-CE/Main-Enhanced">首页</a> · <a href="https://hugoaura.pages.dev/about">关于 (WIP)</a> · <a href="https://hugoaura.pages.dev/">文档</a> ·<a href="https://github.com/HugoAura-CE/Main-Enhanced/issues">反馈</a> · <a href="https://t.me/HugoAura_Chat">社群</a>
 </div>
 
 > [!CAUTION]
@@ -34,7 +34,7 @@
 > 原 HugoAura 项目的主仓库 [HugoAura/Seewo-HugoAura](https://github.com/HugoAura/Seewo-HugoAura/) 已失效, 请以本仓库 (社区项目) 为准。
 
 > [!IMPORTANT]
-> 已经过测试的希沃管家版本: v1.6.7.4018
+> 已经过测试的希沃管家版本: v1.6.9.4023
 
 > [!IMPORTANT]
 > **温馨提示**：本项目有部分成分由**氛围编程 (Vibe Coding)** 方式编写。
@@ -65,14 +65,14 @@
 - [x] 修改希沃管家密码认证组件 (自定义密码 / 解除密码 / 重设认证方式 / ...)
 - [x] 阻止希沃管家前端 Audit 上报行为
 - [x] 屏蔽屏幕锁 / 自定义屏幕锁行为
-- [ ] 窥屏提醒 (检测方式在部分环境无法识别窥屏进程, 当前版本已停用)
 - [ ] 插件功能
 - [x] 禁用屏幕保护
 - [x] 禁止希沃管家自动更新
-- [x] 阻止远程关机
+- [x] 阻止远程关机 (仅Windows)
 - [x] 阻止远程锁屏
 - [x] 禁止开机自动锁屏 (程序启动后 90 秒窗口期, 之后锁屏照常可用)
 - [x] 指令审计 (全通道云端指令留痕 / 未知指令高亮 / 导出 JSONL)
+- [x] 零刻登录 (希沃易 + 体系应用的一键登入)
 
 > [!NOTE]
 > 「阻止远程关机」只覆盖**发往 Windows 管家**的关机指令 (`/powerOff/confirm`)：Aura 在弹窗之前就吞掉它，云端收不到关机回执，效果等同于用户手动点「取消」。

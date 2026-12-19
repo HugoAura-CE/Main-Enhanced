@@ -89,7 +89,18 @@ test("零刻登录分组迁移原开关并约束增强开关的前置条件", ()
   const previous = global.__HUGO_AURA_CONFIG__;
   global.__HUGO_AURA_CONFIG__ = enabledConfig();
   try {
-    const [entry, keepLogin, enhancement, multiSso] = easiLoginSettings[0].child;
+    const [entry, keepLogin, enhancement, multiSso, startupLogin] = easiLoginSettings[0].child;
+    const defaults = JSON.parse(fs.readFileSync(path.join(__dirname, "../src/aura/init/shared/default.json"), "utf8"));
+    assert.equal(defaults.auraSettings.autoLoginOnStartup, false);
+    assert.equal(startupLogin.name, "启动程序自动登录");
+    assert.equal(startupLogin.defaultValue, false);
+    assert.equal(startupLogin.valueGetter(), false);
+    startupLogin.callbackFn(true);
+    assert.equal(startupLogin.valueGetter(), true);
+    startupLogin.callbackFn("false");
+    assert.equal(startupLogin.valueGetter(), true);
+    startupLogin.callbackFn(false);
+    assert.equal(startupLogin.valueGetter(), false);
     assert.equal(multiSso.defaultValue, false);
     assert.equal(multiSso.valueGetter(), false);
     multiSso.callbackFn(true);

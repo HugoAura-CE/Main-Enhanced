@@ -62,19 +62,71 @@ test("复用原生应用已有的同身份凭据，清理重复的自有条目",
   assert.equal(calls.slice(start).filter((call) => call.method === "POST").length, 0);
 });
 
+test("原生身份旧凭据不会被另发一条同账号记录，对齐最新凭据后复用", async () => {
+  const { client, entries } = nativeProtocol();
+  const selected = account(1);
+  entries.set("SeewoService", { pt_appid: "SeewoService", pt_userid: selected.userId, pt_token: "old-token" });
+  await assert.rejects(client.sync([selected], async () => true), /凭据尚未更新/);
+  assert.equal(entries.has(appIdFor(selected.userId)), false);
+  await client.ensureNativePrimary(selected, async (value) => {
+    entries.set("SeewoService", { pt_appid: "SeewoService", pt_userid: value.userId, pt_token: value.token });
+  }, async () => true);
+  await client.sync([selected], async () => true);
+  assert.equal(entries.size, 1);
+  assert.equal(entries.get("SeewoService").pt_token, selected.token);
+});
+
+test("空分组退出原生身份时使用当前凭据且保留其他应用，快照过期则取消", async () => {
+  const { client, entries } = nativeProtocol();
+  entries.set("SeewoService", { pt_appid: "SeewoService", pt_userid: "user1", pt_token: "new-token" });
+  entries.set("OtherApp", { pt_appid: "OtherApp", pt_userid: "other", pt_token: "other-token" });
+  const logout = async (value) => {
+    assert.equal(value.userId, "user1");
+    assert.equal(value.token, "new-token");
+    entries.delete("SeewoService");
+  };
+  assert.equal((await client.clearNative(logout, async () => false)).cancelled, true);
+  assert.equal(entries.has("SeewoService"), true);
+  await client.clearNative(logout, async () => true);
+  assert.deepEqual([...entries.keys()], ["OtherApp"]);
+});
+
 test("多账号禁用原生登录身份后对齐主账号并清除被禁用账号", async () => {
   const { client, entries } = nativeProtocol();
   const primary = account(1), secondary = account(2);
   entries.set("SeewoService", { pt_appid: "SeewoService", pt_userid: secondary.userId, pt_token: secondary.token });
-  entries.set("OtherApp", { pt_appid: "OtherApp", pt_userid: "unrelated", pt_token: "other-token" });
+  entries.set("OtherApp", { pt_appid: "OtherApp", pt_userid: primary.userId, pt_token: primary.token });
   await client.sync([primary, secondary], async () => true);
   await client.ensureNativePrimary(primary, async (entry) => {
     entries.set("SeewoService", { pt_appid: "SeewoService", pt_userid: entry.userId, pt_token: entry.token });
   }, async () => true);
   await client.sync([primary], async () => true);
   assert.ok(![...entries.values()].some((entry) => entry.pt_userid === secondary.userId));
-  assert.equal(entries.get("OtherApp").pt_token, "other-token");
+  assert.equal(entries.get("OtherApp").pt_token, primary.token);
   assert.equal(entries.get("SeewoService").pt_userid, primary.userId);
+});
+
+test("历史账号退出同时清理原生与增强记录，保留其他应用", async () => {
+  const { client, entries } = nativeProtocol();
+  const selected = account(1);
+  entries.set("SeewoService", { pt_appid: "SeewoService", pt_userid: selected.userId, pt_token: selected.token });
+  entries.set("OtherApp", { pt_appid: "OtherApp", pt_userid: "unrelated", pt_token: "other-token" });
+  entries.set(appIdFor(selected.userId), { pt_appid: appIdFor(selected.userId), pt_userid: selected.userId });
+  let logouts = 0;
+  await client.removeAccount(selected.userId, async () => { logouts++; entries.delete("SeewoService"); });
+  assert.equal(logouts, 1);
+  assert.deepEqual([...entries.keys()], ["OtherApp"]);
+  await client.removeAccount(selected.userId, () => assert.fail("重复退出不发送原生退出"));
+});
+
+test("SSO 删除请求未生效时清理操作明确失败，允许重新尝试", async () => {
+  const { entries, request } = nativeProtocol();
+  const appId = appIdFor("user1");
+  entries.set(appId, { pt_appid: appId, pt_userid: "user1" });
+  const client = new EasiAgentSso({ request: (...args) => args[1] === "DELETE" ? undefined : request(...args) });
+  await assert.rejects(client.sync([], async () => true), /清理完成/);
+  await assert.rejects(client.removeAccount("user1"), /清理完成/);
+  assert.ok(entries.has(appId));
 });
 
 test("关闭多账号时经原生链路恢复主账号，反复切换和重启均清理自有残留", async () => {

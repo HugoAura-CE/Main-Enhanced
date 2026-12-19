@@ -83,6 +83,22 @@ const easiLoginSettings = [{
         global.__HUGO_AURA_CONFIG__.auraSettings.multiAccountSso = value;
       },
     },
+    {
+      index: 4,
+      id: "autoLoginOnStartup",
+      type: "switch",
+      name: "启动程序自动登录",
+      description: "预留开关，默认关闭，当前仅保存设置，启动自动登录逻辑待接入",
+      restart: false,
+      reload: false,
+      associateVal: ["auraSettings.autoLoginOnStartup"],
+      auraIf: () => true,
+      defaultValue: false,
+      valueGetter: () => global.__HUGO_AURA_CONFIG__.auraSettings.autoLoginOnStartup === true,
+      callbackFn: (value) => {
+        if (typeof value === "boolean") global.__HUGO_AURA_CONFIG__.auraSettings.autoLoginOnStartup = value;
+      },
+    },
   ],
 }];
 

@@ -89,6 +89,7 @@
     "keepLoginOnLock": false,
     "loginEnhancement": false,
     "multiAccountSso": false,
+    "autoLoginOnStartup": false,
     "disableUpdate": false,
     "cloudUpdateIntercept": {
       "enabled": false,

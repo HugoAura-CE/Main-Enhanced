@@ -21,13 +21,20 @@ const readSelectedFile = async (window, filters, sizeError = "文件超过 4MB")
   } finally { await file.close(); }
 };
 
-const writeExport = async (filePath, content) => {
+const writeExport = async (filePath, content, unique = false) => {
   const temporary = `${filePath}.${randomBytes(8).toString("hex")}.tmp`;
   try {
     await fs.writeFile(temporary, content, { flag: "wx", mode: 0o600 });
-    await fs.rename(temporary, filePath);
+    if (unique) {
+      const { dir, name, ext } = path.parse(filePath);
+      for (let index = 0; ; index++) {
+        filePath = path.join(dir, `${name}${index ? ` (${index + 1})` : ""}${ext}`);
+        try { await fs.copyFile(temporary, filePath, require("fs").constants.COPYFILE_EXCL); break; }
+        catch (error) { if (!["EEXIST", "EISDIR"].includes(error.code)) throw error; }
+      }
+    } else await fs.rename(temporary, filePath);
   } finally { await fs.unlink(temporary).catch(() => {}); }
-  return { exported: true };
+  return { exported: true, filePath };
 };
 
 const importOtherAccounts = async (method, history, arg, window) => {
@@ -71,7 +78,9 @@ const transferAccounts = async (method, history, arg, window) => {
       const account = JSON.parse(content).accounts[0];
       let name = arg.userId === undefined ? "全部账号" : account.nickName || account.userName || account.userId;
       name = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/g, "").slice(0, 100) || "账号";
-      defaultPath = `${name}_cookie.json`;
+      const directory = require("electron").app.getPath("documents");
+      await fs.mkdir(directory, { recursive: true });
+      return writeExport(path.join(directory, `${name}_cookie.json`), content, true);
     }
     const result = await dialog.showSaveDialog(window, { ...options,
       defaultPath });
@@ -100,7 +109,8 @@ const applyLoginHistoryIpcHandler = (ipcMain) => {
         !findTrustedWindow(event, ["assistant", "desktopAssistant"])) return { success: false };
     try {
       const data = await getLoginHistory().list();
-      const entry = data.accounts.find((account) => account.userId === data.settings.primaryUserId);
+      const entry = data.mode === "multi"
+        ? data.accounts.find((account) => account.userId === data.settings.primaryUserId) : null;
       return { success: true, data: entry ? {
         nickName: entry.nickName || entry.userName || entry.userId, photoUrl: entry.photoUrl,
       } : null };
@@ -127,7 +137,7 @@ const applyLoginHistoryIpcHandler = (ipcMain) => {
     return { success: true, data: pending };
   });
   for (const method of ["list", "login", "remove", "edit", "move", "clearRecords", "check", "settings", "export", "import",
-    "reorder", "activation", "nextGroup", "savePassword", "importCsv", "importReference", "pasteCsv",
+    "reorder", "activation", "nextGroup", "importCsv", "importReference", "pasteCsv",
     "listBackups", "createBackup", "restoreBackup", "diagnose", "exportDiagnostics", "setPrimary", "exportCookies", "importCookies"]) {
     ipcMain.handle(`$aura.loginHistory.${method}`, async (event, input) => {
       if (!isLoginEnhancementEnabled(global.__HUGO_AURA_CONFIG__)) return { success: false, error: "请先启用登录功能增强并重启" };
@@ -165,7 +175,7 @@ const applyLoginHistoryIpcHandler = (ipcMain) => {
           await history.authorize(arg.pin);
           data = await history.remove(arg.userId);
         } else data = await history[method](arg);
-        if (["setPrimary", "remove", "edit", "check", "restoreBackup"].includes(method)) {
+        if (["setPrimary", "remove", "activation", "login", "edit", "check", "restoreBackup"].includes(method)) {
           for (const [name, window] of global.__HUGO_AURA__.hookedWindows) {
             if (!["assistant", "desktopAssistant"].includes(name.split("_")[0])) continue;
             try { window.webContents.send("$aura.loginHistory.primaryChanged"); } catch {}

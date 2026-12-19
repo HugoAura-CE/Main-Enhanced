@@ -91,20 +91,18 @@
     const accountsPage = createPage("accounts", "历史账号");
     const features = createPage("features", "功能与设置");
     features.className += " aura-history-feature-grid";
-    const toolbar = element("div", "", "aura-history-actions");
+    const toolbar = element("div", "", "aura-history-actions aura-history-toolbar");
     const list = element("div");
     const search = field(accountsPage, "搜索账号、备注或标签", "search");
     search.placeholder = "搜索账号、备注或标签";
     search.setAttribute("aria-label", search.placeholder);
-    const importActions = element("div", "", "aura-history-actions");
-    importActions.appendChild(iconButton("导入数据", "import", () => run(async () => {
+    toolbar.appendChild(iconButton("导入数据", "import", () => run(async () => {
       const pin = await askPin(); if (pin === null) return;
       const result = await invoke("importCookies", { pin });
       if (result.canceled) return;
       await load();
       status.textContent = `已导入 ${result.added} 个账号，跳过 ${result.skipped} 个已有账号，请检查后使用。`;
     })));
-    accountsPage.appendChild(importActions);
     accountsPage.append(toolbar, list);
     const pinDialog = element("form", "", "aura-history-pin-dialog");
     pinDialog.hidden = true;
@@ -147,7 +145,7 @@
       navigation.length = 0;
       showPage("accounts", false);
       run(async () => {
-        if (historyOpened && data.settings.rotationEnabled) await invoke("nextGroup");
+        if (historyOpened && data.mode === "multi" && data.settings.rotationEnabled) await invoke("nextGroup");
         historyOpened = true;
         await load();
       });
@@ -195,21 +193,24 @@
     const healthText = { ok: "上次检查可用", expired: "需要重新登录", error: "检查异常，可重试", unknown: "待检查" };
     const renderAccounts = () => {
       list.textContent = "";
+      const multi = data.mode === "multi";
+      accountsPage.dataset.mode = multi ? "multi" : "native";
       const query = search.value.trim().toLowerCase();
       const accounts = data.accounts.filter((account) =>
         [account.userId, account.nickName, account.userName, account.remark, ...(account.tags || [])]
           .join(" ").toLowerCase().includes(query));
-      const activeIds = new Set(data.group?.activeIds || data.accounts.slice(0, 6).map((account) => account.userId));
+      const activeIds = new Set(data.group?.activeIds || data.accounts.filter((account) => account.active !== false).slice(0, 6).map((account) => account.userId));
       const effectiveIds = new Set(data.group?.effectiveIds || [...activeIds]);
-      const primaryId = data.settings.primaryUserId;
-      accounts.sort((a, b) => Number(effectiveIds.has(b.userId)) - Number(effectiveIds.has(a.userId)) ||
+      const primaryId = multi ? data.settings.primaryUserId : "";
+      if (multi) accounts.sort((a, b) => Number(effectiveIds.has(b.userId)) - Number(effectiveIds.has(a.userId)) ||
         Number(b.userId === primaryId) - Number(a.userId === primaryId));
       let section;
       if (!accounts.length) list.appendChild(element("p", data.accounts.length ? "没有匹配的账号" : "暂无历史账号，请先切换到扫码 / 账号登录。", "aura-history-empty"));
       accounts.forEach((account) => {
         const active = activeIds.has(account.userId);
         const effective = effectiveIds.has(account.userId);
-        if (section !== effective) {
+        const loggedIn = !multi && account.userId === data.currentUserId;
+        if (multi && section !== effective) {
           section = effective;
           list.appendChild(element("h3", effective ? "已生效" : "可添加账号", "aura-history-divider"));
         }
@@ -281,11 +282,14 @@
           ipc.send("windowMessage", { windowName: window.windowName, eventName: "windowControl",
             data: { typeName: "close", windowName: window.windowName }, crossWindowName: null });
         });
-        actions.appendChild(button("快捷登录", loginAccount, "aura-history-login"));
-        const loginButton = actions.children[actions.children.length - 1];
-        loginButton.dataset.boundary = String(!active);
-        loginButton.disabled = !active;
-        if (account.userId !== primaryId) {
+        if (loggedIn) actions.appendChild(element("span", "已登录此账号", "aura-history-logged-in"));
+        else {
+          const loginButton = button("快捷登录", loginAccount, "aura-history-login");
+          loginButton.dataset.boundary = String(multi && !active);
+          loginButton.disabled = multi && !active;
+          actions.appendChild(loginButton);
+        }
+        if (multi && account.userId !== primaryId) {
           actions.appendChild(iconButton("设为主账号", "primary", () => run(async () => {
             const pin = await askPin(); if (pin === null) return;
             await invoke("setPrimary", { userId: account.userId, pin });
@@ -316,30 +320,25 @@
         })), button("取消", () => { editor.hidden = true; }));
         editor.appendChild(editActions);
         detailActions.appendChild(iconButton("编辑备注与标签", "edit", () => { editor.hidden = !editor.hidden; }));
-        const membership = button(active ? "−" : "+", () => run(async () => {
-          const pin = await askPin(); if (pin === null) return;
-          await invoke("activation", { userId: account.userId, active: !active, pin }); await load();
-        }), "aura-history-membership");
-        membership.title = active ? "不加入分组" : "添加进分组";
-        membership.setAttribute("aria-label", membership.title);
-        membership.dataset.boundary = String(account.userId === primaryId);
-        membership.disabled = account.userId === primaryId;
-        row.appendChild(membership);
-        detailActions.appendChild(iconButton(account.hasPassword ? "更新保存密码" : "保存账号密码", "password", () => {
-          passwordTarget = account.userId;
-          passwordName.value = account.loginName || account.userName || "";
-          passwordRemark.value = account.remark || "";
-          showPage("password");
-          passwordValue.focus();
-        }));
-        const remove = iconButton("退出登录", "remove", () => run(async () => {
-          const pin = await askPin();
-          if (pin === null) return;
-          await invoke("remove", { userId: account.userId, pin });
-          await load();
-        }));
-        remove.setAttribute("aria-label", `退出登录 ${name}`);
-        detailActions.appendChild(remove);
+        if (multi) {
+          const membership = button(active ? "−" : "+", () => run(async () => {
+            const pin = await askPin(); if (pin === null) return;
+            await invoke("activation", { userId: account.userId, active: !active, pin }); await load();
+          }), "aura-history-membership");
+          membership.title = active ? "不加入分组" : "添加进分组";
+          membership.setAttribute("aria-label", membership.title);
+          row.appendChild(membership);
+        }
+        if (multi || loggedIn) {
+          const remove = iconButton("退出登录", "remove", () => run(async () => {
+            const pin = await askPin();
+            if (pin === null) return;
+            await invoke("remove", { userId: account.userId, pin });
+            await load();
+          }));
+          remove.setAttribute("aria-label", `退出登录 ${name}`);
+          actions.appendChild(remove);
+        }
         row.append(detail, actions, detailActions, editor);
         list.appendChild(row);
       });
@@ -396,10 +395,12 @@
       try { if (pin !== null) await invoke("settings", { pin, autoRefresh: value }); }
       finally { await load(); }
     });
+    const groupControls = element("div");
     const rotationLabel = element("label", "账号分组轮换", "aura-history-checkbox");
     const rotation = element("input"); rotation.type = "checkbox"; rotationLabel.appendChild(rotation);
-    settings.append(rotationLabel, element("p", "开启后，再次进入历史账号页会轮到下一组，也可手动切换。每次快捷登录均由你选择账号。"));
-    const groupSize = choice(settings, "每组账号数", [["6", "6 个"], ["4", "4 个"]]);
+    groupControls.append(rotationLabel, element("p", "开启后，再次进入历史账号页会轮到下一组，也可手动切换。每次快捷登录均由你选择账号。"));
+    const groupSize = choice(groupControls, "每组账号数", [["6", "6 个"], ["4", "4 个"]]);
+    settings.appendChild(groupControls);
     const saveGroupSettings = () => run(async () => {
       const value = rotation.checked, size = Number(groupSize.value);
       const pin = await askPin();
@@ -408,6 +409,7 @@
     });
     rotation.onchange = groupSize.onchange = saveGroupSettings;
     const groupStatus = element("p");
+    groupStatus.className = "aura-history-group-status";
     const nextGroup = button("切换下一组", () => run(async () => { await invoke("nextGroup"); await load(); }));
     toolbar.append(groupStatus, nextGroup);
     const pinPage = createPage("pin", "切换口令");
@@ -431,8 +433,7 @@
     pinPage.appendChild(settingsActions);
     const transferPage = createPage("transfer", "导入与导出");
     const importChoices = element("div", "", "aura-history-actions");
-    importChoices.append(button("CSV 批量导入", () => showPage("csv")),
-      button("添加密码账号", () => showPage("password")));
+    importChoices.appendChild(button("CSV 批量导入", () => showPage("csv")));
     transferPage.appendChild(importChoices);
     const packagePassword = field(transferPage, "账号包口令（6 至 128 位）", "password");
     const packageConfirm = field(transferPage, "确认账号包口令（导出时填写）", "password");
@@ -455,7 +456,7 @@
     const exportCookies = async (userId) => {
       const pin = await askPin(); if (pin === null) return;
       const result = await invoke("exportCookies", { pin, userId });
-      if (!result.canceled) status.textContent = "账号 Cookie 已导出";
+      if (!result.canceled) status.textContent = `账号 Cookie 已导出到 ${result.filePath}`;
     };
     transfers.appendChild(button("导出全部账号 Cookie", () => run(() => exportCookies())));
     transferPage.appendChild(element("p", "Cookie 以明文 JSON 导出，包含账号登录凭据，请妥善保管。"));
@@ -470,26 +471,6 @@
     transferPage.appendChild(element("p", "支持参考项目 .swalcfg、加密账号包及 config.json。加密包填写原口令，原配置会读取同目录 credential.key 和 Sessions，无法解密的账号需重新登录。"));
     transferPage.appendChild(transfers);
 
-    const passwordSection = createPage("password", "添加或更新密码账号");
-    let passwordTarget;
-    const passwordName = field(passwordSection, "登录账号"); passwordName.maxLength = 256;
-    const passwordValue = field(passwordSection, "账号密码", "password");
-    const passwordRemark = field(passwordSection, "备注（可选）"); passwordRemark.maxLength = 80;
-    passwordSection.appendChild(element("p", "保存时通过服务端验证，凭据使用本机 Windows 用户加密。需要验证码时请使用原登录页面。"));
-    const passwordActions = element("div", "", "aura-history-actions");
-    passwordActions.append(button("验证并保存密码账号", () => run(async () => {
-      const pin = await askPin(); if (pin === null) return;
-      try {
-        await invoke("savePassword", { pin, userId: passwordTarget, loginName: passwordName.value,
-          password: passwordValue.value, remark: passwordRemark.value });
-        passwordTarget = undefined; passwordName.value = passwordRemark.value = "";
-        await load(); status.textContent = "密码账号已验证并加密保存";
-      } finally { passwordValue.value = ""; }
-    })), button("改为新增账号", () => {
-      passwordTarget = undefined; passwordName.value = passwordValue.value = passwordRemark.value = "";
-      passwordName.focus();
-    }));
-    passwordSection.appendChild(passwordActions);
     const csvPage = createPage("csv", "CSV 批量导入");
     const csvLabel = element("label", "批量账号，每行填写账号,密码,备注（备注可选）", "aura-history-field");
     const csv = element("textarea"); csv.rows = 4; csv.maxLength = 4 * 1024 * 1024;
@@ -553,15 +534,9 @@
       if (!result.canceled) status.textContent = "脱敏诊断已导出";
     })));
     diagnostics.append(diagnosticActions, diagnosticResult);
-    const menuLabels = { password: "密码账号", backups: "备份与恢复", diagnostics: "健康诊断" };
-    ["password", "csv", "records", "refresh", "pin", "transfer", "backups", "diagnostics"].forEach((key) => {
-      const entry = button(menuLabels[key] || pages.get(key).title, () => {
-        if (key === "password") {
-          passwordTarget = undefined;
-          passwordName.value = passwordRemark.value = "";
-        }
-        showPage(key);
-      }, "aura-history-feature");
+    const menuLabels = { backups: "备份与恢复", diagnostics: "健康诊断" };
+    ["csv", "records", "refresh", "pin", "transfer", "backups", "diagnostics"].forEach((key) => {
+      const entry = button(menuLabels[key] || pages.get(key).title, () => showPage(key), "aura-history-feature");
       entry.dataset.pageKey = key;
       entry.title = pages.get(key).title;
       entry.dataset.navigation = "true";
@@ -573,14 +548,23 @@
     const load = async () => {
       data = await invoke("list");
       data.settings = data.settings || {};
+      const multi = data.mode === "multi";
+      groupControls.hidden = !multi;
+      const refreshTitle = multi ? "刷新与分组" : "凭据刷新";
+      pages.get("refresh").title = refreshTitle;
+      settings.setAttribute("aria-label", refreshTitle);
+      features.querySelectorAll("button").forEach((entry) => {
+        if (entry.dataset.pageKey === "refresh") entry.textContent = refreshTitle;
+      });
+      if (currentPage === "refresh") pageTitle.textContent = refreshTitle;
       status.textContent = data.warning || (data.sso?.ok === false ? data.sso.detail : "");
       status.classList.toggle("is-error", !!status.textContent);
       autoRefresh.checked = data.settings.autoRefresh === true;
       rotation.checked = data.settings.rotationEnabled === true;
       groupSize.value = String(data.settings.groupSize || 6);
       groupStatus.textContent = data.group ? `当前第 ${data.group.index + 1} / ${data.group.count} 组` : "";
-      groupStatus.hidden = nextGroup.hidden = !data.settings.rotationEnabled;
-      nextGroup.dataset.boundary = String(!data.settings.rotationEnabled || (data.group?.count || 1) <= 1);
+      groupStatus.hidden = nextGroup.hidden = !multi || !data.settings.rotationEnabled;
+      nextGroup.dataset.boundary = String(!multi || !data.settings.rotationEnabled || (data.group?.count || 1) <= 1);
       const selectedAccount = recordAccount.value;
       recordAccount.textContent = "";
       const recordNames = new Map(data.accounts.map((entry) => [entry.userId, entry.remark || entry.nickName || entry.userName || entry.userId]));

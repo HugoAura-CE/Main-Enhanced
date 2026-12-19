@@ -94,7 +94,7 @@ test("Cookie JSON 导入往返保留头像、跳过已有账号，格式错误�
 
 test("禁用账号操作等待最新 SSO 列表回读后返回", async (t) => {
   let published = [];
-  const sso = { async sync(selected) {
+  const sso = { async removeAccount() {}, async sync(selected) {
     await new Promise((resolve) => setTimeout(resolve, 20));
     published = selected.map((entry) => entry.userId);
     return { selected: selected.length, published: selected.length };
@@ -222,7 +222,7 @@ test("Cookie支持单账号和全量导出，受口令保护且文件不包含�
   await assert.rejects(history.exportCookies({ pin: "secret-pin", userId: "missing" }), /已移除/);
 });
 
-test("SSO同步期间分组变化取消旧快照，关闭增强后停止发布", async (t) => {
+test("SSO同步期间分组变化取消旧快照，关闭增强后清理增强记录", async (t) => {
   let release;
   let entered;
   let enabled = true;
@@ -230,7 +230,7 @@ test("SSO同步期间分组变化取消旧快照，关闭增强后停止发布",
   const gate = new Promise((resolve) => { release = resolve; });
   const snapshots = [];
   const { history } = await setup(t, { isEnabled: () => enabled, isSsoEnabled: () => true,
-    sso: { async sync(selected, isCurrent) {
+    sso: { async removeAccount() {}, async sync(selected, isCurrent) {
       snapshots.push(selected.map((entry) => entry.userId));
       if (snapshots.length === 1) { entered(); await gate; }
       if (!await isCurrent()) return { cancelled: true };
@@ -254,10 +254,11 @@ test("SSO同步期间分组变化取消旧快照，关闭增强后停止发布",
   const count = snapshots.length;
   enabled = false;
   await history.syncSso();
-  assert.equal(snapshots.length, count);
+  assert.equal(snapshots.length, count + 1);
+  assert.deepEqual(snapshots.at(-1), []);
 });
 
-test("登录钩子在实际退出后清除持久化账号，被拦截的自动退出保留记录", async () => {
+test("登录钩子在实际退出后停用账号，被拦截的自动退出保留生效状态", async () => {
   let allowLogout = false;
   const removed = [];
   const account = {
@@ -270,6 +271,7 @@ test("登录钩子在实际退出后清除持久化账号，被拦截的自动�
     async remove(userId) { removed.push(userId); } };
   const context = { module: { exports: {} }, require(name) {
     if (name === "./retryHook") return { withRetry: (fn) => fn, resolveModule: () => account };
+    if (name === "crypto") return crypto;
     if (name === "../loginHistory") return { getLoginHistory: () => history };
     throw new Error(`Unexpected dependency ${name}`);
   } };
@@ -287,6 +289,465 @@ test("登录钩子在实际退出后清除持久化账号，被拦截的自动�
   assert.deepEqual(removed, [user.userId, "456"]);
 });
 
+test("关闭增强后重启与同步只清理增强记录，不恢复历史身份", async (t) => {
+  let cleanups = 0;
+  let nativeId = "current-native-user";
+  const { history, options } = await setup(t, { isEnabled: () => false, isSsoEnabled: () => false,
+    sso: {
+      async sync(selected) { assert.deepEqual(selected, []); cleanups++; return { published: 0, selected: 0 }; },
+      restoreSingle() { assert.fail("关闭增强时不能恢复主账号"); },
+    } });
+  await history.enqueue(() => history.save(user));
+  for (const instance of [history, new LoginHistory(options)]) {
+    t.after(() => instance.stop());
+    instance.restoreNativeSso = (entry) => { nativeId = entry.userId; };
+    await instance.syncSso();
+    assert.deepEqual((await instance.list()).group.effectiveIds, []);
+  }
+  assert.equal(cleanups, 2);
+  assert.equal(nativeId, "current-native-user");
+});
+
+test("单账号模式下增强开关变化也会取消旧的清理快照", async (t) => {
+  let enabled = false, release, entered;
+  const ready = new Promise((resolve) => { entered = resolve; });
+  let cancelled = false, restored = false;
+  const { history } = await setup(t, { isEnabled: () => enabled, isSsoEnabled: () => false,
+    sso: {
+      async sync(selected, isCurrent) {
+        entered(); await new Promise((resolve) => { release = resolve; });
+        cancelled = !await isCurrent(); return { cancelled };
+      },
+      async restoreSingle(entry) { restored = entry.userId === user.userId; return { selected: 1, published: 1 }; },
+    } });
+  t.after(() => history.stop());
+  await history.enqueue(() => history.save(user));
+  const pending = history.syncSso();
+  await ready;
+  enabled = true;
+  release(); await pending;
+  assert.equal(cancelled, true);
+  await history.syncSso();
+  assert.equal(restored, true);
+});
+
+test("历史账号退出走页面手动退出链路，登录保护开启也清除当前状态", async (t) => {
+  const { EasiAgentSso, appIdFor } = require("../src/aura/mainProcess/easiAgentSso");
+  const entries = new Map([["SeewoService", { pt_appid: "SeewoService", pt_userid: user.userId, pt_token: user.token }],
+    [appIdFor(user.userId), { pt_appid: appIdFor(user.userId), pt_userid: user.userId }]]);
+  const sso = new EasiAgentSso({ request: async (port, method, route, data) => {
+    if (route === "/getData/SSOLOGIN") return [...entries.values()];
+    if (method === "DELETE") return entries.delete(data.pt_appid);
+    throw new Error("unexpected request");
+  } });
+  const { history, options } = await setup(t, { sso });
+  t.after(() => history.stop());
+  history.capture(user); await history.queue;
+  const account = { message: user, handleLogin(value) { this.message = value; },
+    handleLogout() { this.handlePostLoginMessage("logout"); this.message = null; },
+    handlePostLoginMessage(operation) { if (operation === "logout") entries.delete("SeewoService"); },
+    onMessage(message) { if (message.data?.operation === "login") this.message = message.data; } };
+  const manual = () => { account.handleLogout(); };
+  const central = (id) => central.c[id]?.exports;
+  central.c = { 60: { exports: account }, 278: { exports: { resolve: () => 352 } }, 352: { exports: manual } };
+  const previous = global.__HUGO_AURA_CONFIG_MGR__;
+  global.__HUGO_AURA_CONFIG_MGR__ = { loadConfig: () => ({ auraSettings: { keepLoginOnLock: true } }) };
+  try {
+    require("../src/aura/mainProcess/hooks/keepLoginOnLock").hookFunc(central);
+    const context = { module: { exports: {} }, require(name) {
+      if (name === "crypto") return crypto;
+      if (name === "../loginHistory") return { getLoginHistory: () => history };
+      return { withRetry: (fn) => fn, resolveModule: (loader, id) => loader(id) };
+    } };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/aura/mainProcess/hooks/loginHistory.js"), "utf8"), context);
+    context.module.exports.hookFunc(central);
+    account.onMessage({ url: "/message/user/login/info", data: { ...user, token: "qr-token", operation: "login" } });
+    await history.queue;
+    assert.equal((await new LoginHistory(options).read())[0].token, "qr-token");
+    await history.setPrimary({ userId: user.userId });
+    account.handleLogout();
+    assert.equal(account.message.token, "qr-token");
+    await history.remove(user.userId);
+    assert.equal(account.message, null);
+    assert.equal(entries.size, 0);
+    const saved = await new LoginHistory(options).read();
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].active, false);
+    assert.equal(saved[0].token, "qr-token");
+    assert.equal((await history.list()).settings.primaryUserId, "");
+    await history.setPrimary({ userId: user.userId });
+    account.handleLogin({ ...user, token: "qr-token" });
+    await history.queue;
+    entries.set("SeewoService", { pt_appid: "SeewoService", pt_userid: user.userId, pt_token: "qr-token" });
+    let logout;
+    const remove = history.remove.bind(history);
+    history.remove = (userId) => { logout = remove(userId); return logout; };
+    central(352)();
+    await logout;
+    assert.equal(account.message, null);
+    assert.equal(entries.size, 0);
+    assert.equal((await history.list()).settings.primaryUserId, "");
+    assert.equal((await new LoginHistory(options).read())[0].active, false);
+    assert.equal((await history.read())[0].token, "qr-token");
+  } finally { global.__HUGO_AURA_CONFIG_MGR__ = previous; }
+});
+
+test("原生退出失败时保留历史账号供重试，退出后保留凭据且不恢复禁用账号", async (t) => {
+  let fail = true;
+  const { history } = await setup(t, { sso: {
+    async removeAccount() { if (fail) throw new Error("服务暂不可用"); },
+    async restoreSingle(primary) { assert.equal(primary, undefined); return { published: 0, selected: 0 }; },
+  } });
+  t.after(() => history.stop());
+  history.capture(user); history.capture({ ...user, userId: "disabled" }); await history.queue;
+  await history.enqueue(() => history.change((state) => { state.accounts.find((entry) => entry.userId === "disabled").active = false; }));
+  await assert.rejects(history.remove(user.userId), /服务暂不可用/);
+  assert.equal((await history.read()).length, 2);
+  fail = false;
+  await history.remove(user.userId);
+  const saved = await history.read();
+  assert.equal(saved.length, 2);
+  assert.ok(saved.every((entry) => entry.active === false));
+  assert.equal(saved.find((entry) => entry.userId === user.userId).token, user.token);
+});
+
+test("自动主账号的两个账号顺序或同时移出分组，最后一个原生身份和增强记录均退出", async (t) => {
+  const { EasiAgentSso, appIdFor } = require("../src/aura/mainProcess/easiAgentSso");
+  for (const concurrent of [false, true]) {
+    const second = { ...user, userId: "456", token: "second-token" };
+    const entries = new Map();
+    const publishNative = (entry) => entries.set("SeewoService", {
+      pt_appid: "SeewoService", pt_userid: entry.userId, pt_token: entry.token,
+    });
+    const unrelated = { pt_appid: "OtherApp", pt_userid: "other-user", pt_token: "other-token" };
+    entries.set(unrelated.pt_appid, unrelated);
+    publishNative(second);
+    const sso = new EasiAgentSso({ request: async (port, method, route, data) => {
+      if (route === "/getData/SSOLOGIN") return [...entries.values()];
+      if (method === "GET") return entries.get(route.split("/").pop());
+      if (method === "POST") return entries.set(data.pt_appid, { ...data });
+      if (method === "DELETE") return entries.delete(data.pt_appid);
+      throw new Error("unexpected request");
+    } });
+    const { history, options } = await setup(t, { sso, isSsoEnabled: () => true });
+    t.after(() => history.stop());
+    history.restoreNativeSso = publishNative;
+    history.logoutNativeSso = (entry) => {
+      if (entries.get("SeewoService")?.pt_userid === entry.userId) entries.delete("SeewoService");
+    };
+    history.account = { message: second };
+    history.logoutCurrentAccount = () => {
+      history.logoutNativeSso(history.account.message);
+      history.account.message = null;
+    };
+    history.capture(user);
+    history.capture(second);
+    await history.queue;
+    assert.equal((await history.list()).settings.primaryUserId, user.userId);
+    await history.syncSso();
+    assert.equal(history.ssoStatus.ok, true);
+    assert.equal(entries.has("SeewoService"), true);
+    assert.equal(entries.get("SeewoService").pt_userid, user.userId);
+    assert.equal(entries.has(appIdFor(second.userId)), true);
+    if (concurrent) {
+      await Promise.all([history.activation({ userId: user.userId, active: false }),
+        history.activation({ userId: second.userId, active: false })]);
+    } else {
+      await history.activation({ userId: user.userId, active: false });
+      assert.equal(entries.get("SeewoService").pt_userid, second.userId);
+      await history.activation({ userId: second.userId, active: false });
+    }
+    assert.equal(history.account.message, null);
+    assert.deepEqual([...entries.values()], [unrelated]);
+    const saved = await new LoginHistory(options).read();
+    assert.equal(saved.length, 2);
+    assert.ok(saved.every((entry) => entry.active === false));
+    assert.deepEqual(new Set(saved.map((entry) => entry.token)), new Set([user.token, second.token]));
+    await history.syncSso();
+    assert.deepEqual([...entries.values()], [unrelated]);
+    assert.deepEqual((await history.list()).group.effectiveIds, []);
+  }
+});
+
+test("云端认证接管主账号，重复登录覆盖最新凭据并复用历史条目", async (t) => {
+  const { history, options } = await setup(t, { isSsoEnabled: () => true });
+  history.capture(user);
+  history.capture({ ...user, userId: "456", token: "old-cloud-token" });
+  await history.queue;
+  await history.change((state) => {
+    state.settings.groupIndex = 3;
+    state.accounts.find((entry) => entry.userId === "456").active = false;
+  });
+  history.capture({ ...user, userId: "456", token: "new-cloud-token", nickName: "云端账号" }, "cloud");
+  await history.queue;
+  let state = await history.readState();
+  assert.equal(state.settings.primaryUserId, "456");
+  assert.equal(state.settings.groupIndex, 0);
+  assert.equal(state.accounts[0].active, true);
+  assert.equal(state.accounts[0].token, "new-cloud-token");
+  history.capture({ ...user, userId: " 456 ", token: "latest-cloud-token" }, "cloud");
+  await history.queue;
+  state = await new LoginHistory(options).readState();
+  assert.equal(state.accounts.length, 2);
+  assert.equal(state.accounts[0].userId, "456");
+  assert.equal(state.accounts[0].token, "latest-cloud-token");
+  assert.equal((await history.list()).currentUserId, "456");
+});
+
+test("旧历史中相同账号按最新凭据合并，保留头像并在下次写入消除重复", async (t) => {
+  const { history, options } = await setup(t, { isSsoEnabled: () => true });
+  const data = { version: 1, settings: { primaryUserId: "123" }, accounts: [
+    { ...user, lastUsed: 10, photoUrl: "https://example.invalid/avatar.png" },
+    { ...user, userId: " 123 ", token: "latest-token", lastUsed: 20, active: false },
+  ] };
+  await fsp.writeFile(options.file, await options.protect(Buffer.from(JSON.stringify(data))));
+  const state = await history.readState();
+  assert.equal(state.accounts.length, 1);
+  assert.equal(state.accounts[0].token, "latest-token");
+  assert.equal(state.accounts[0].active, false);
+  assert.equal(state.accounts[0].photoUrl, data.accounts[0].photoUrl);
+  await history.change(() => {});
+  const stored = JSON.parse((await options.unprotect(await fsp.readFile(options.file))).toString());
+  assert.equal(stored.accounts.length, 1);
+});
+
+test("空生效分组后台清理页面与原生残留，迟到的本地登录回执不会复活账号", async (t) => {
+  const { EasiAgentSso } = require("../src/aura/mainProcess/easiAgentSso");
+  const entries = new Map();
+  const sso = new EasiAgentSso({ request: async (port, method, route, data) => {
+    if (route === "/getData/SSOLOGIN") return [...entries.values()];
+    if (method === "GET") return entries.get(route.split("/").pop());
+    if (method === "POST") return entries.set(data.pt_appid, data);
+    if (method === "DELETE") return entries.delete(data.pt_appid);
+    throw new Error("unexpected request");
+  } });
+  const { history } = await setup(t, { sso, isSsoEnabled: () => true });
+  t.after(() => history.stop());
+  const account = {
+    message: null,
+    handleLogin(value) { this.message = value; },
+    handleLogout() { this.message = null; },
+    onMessage(value) { this.message = value.data.operation === "login" ? value.data : null; },
+  };
+  let lateMessage;
+  function sender(payload) {
+    const route = "/forward/SeewoHugoHttp/api/v1/login/info";
+    if (payload.operation === "login") {
+      entries.set("SeewoService", { pt_appid: "SeewoService", pt_userid: payload.userId, pt_token: payload.token });
+      lateMessage = { url: "/message/user/login/info", data: payload };
+    } else entries.delete("SeewoService");
+    return route;
+  }
+  const context = { module: { exports: {} }, require(name) {
+    if (name === "crypto") return crypto;
+    if (name === "../loginHistory") return { getLoginHistory: () => history };
+    return { withRetry: (fn) => fn, resolveModule: (central, id) => id === 60 ? account : sender };
+  } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/aura/mainProcess/hooks/loginHistory.js"), "utf8"), context);
+  context.module.exports.hookFunc(() => {});
+  history.logoutCurrentAccount = () => account.handleLogout();
+  account.handleLogin(user);
+  const second = { ...user, userId: "456", token: "second-token" };
+  account.handleLogin(second);
+  await history.queue;
+  await history.syncSso();
+  await history.activation({ userId: user.userId, active: false });
+  await history.activation({ userId: second.userId, active: false });
+  account.onMessage(lateMessage);
+  await history.queue;
+  assert.equal(account.message, null);
+  assert.equal((await history.read()).length, 2);
+  assert.ok((await history.read()).every((entry) => entry.active === false));
+  // 模拟异常重启留下的原生身份与页面残留，后台同步也必须清除。
+  entries.set("SeewoService", { pt_appid: "SeewoService", pt_userid: user.userId, pt_token: user.token });
+  account.message = user;
+  await history.syncSso();
+  assert.equal(history.ssoStatus.ok, true);
+  assert.equal(entries.size, 0);
+  assert.equal(account.message, null);
+  account.onMessage({ url: "/message/user/login/info", data: { ...user, token: "new-cloud-token", operation: "login" } });
+  await history.queue;
+  assert.equal((await history.read())[0].token, "new-cloud-token");
+  assert.equal((await history.read())[0].active, true);
+  assert.equal((await history.list()).settings.primaryUserId, user.userId);
+});
+
+async function setupNativeReceipts(t, mode = { multi: true }) {
+  const { EasiAgentSso } = require("../src/aura/mainProcess/easiAgentSso");
+  const entries = new Map();
+  const sent = [];
+  const shared = [];
+  let clockOffset = 0;
+  class ReceiptDate extends Date {
+    static now() { return Date.now() + clockOffset; }
+  }
+  const sso = new EasiAgentSso({ request: async (port, method, route, data) => {
+    if (route === "/getData/SSOLOGIN") return [...entries.values()];
+    if (method === "GET") return entries.get(route.split("/").pop());
+    if (method === "POST") return entries.set(data.pt_appid, data);
+    if (method === "DELETE") return entries.delete(data.pt_appid);
+    throw new Error("unexpected request");
+  } });
+  const { history, options } = await setup(t, { sso, isSsoEnabled: () => mode.multi });
+  t.after(() => history.stop());
+  const account = {
+    message: null,
+    handleLogin(value) { this.message = value; sender({ ...value, operation: "login" }); },
+    handleLogout() {
+      const previous = this.message;
+      this.message = null;
+      if (previous) sender({ ...previous, operation: "logout" });
+    },
+    onMessage(value) {
+      this.message = value.data.operation === "login" ? value.data : null;
+      shared.push(this.message);
+    },
+  };
+  function sender(payload) {
+    const route = "/forward/SeewoHugoHttp/api/v1/login/info";
+    sent.push({ url: "/message/user/login/info", data: { ...payload } });
+    if (payload.operation === "login") {
+      entries.set("SeewoService", { pt_appid: "SeewoService", pt_userid: payload.userId, pt_token: payload.token });
+    } else {
+      entries.delete("SeewoService");
+      account.onMessage(sent[sent.length - 1]);
+    }
+    return route;
+  }
+  const context = { module: { exports: {} }, Date: ReceiptDate, require(name) {
+    if (name === "crypto") return crypto;
+    if (name === "../loginHistory") return { getLoginHistory: () => history };
+    return { withRetry: (fn) => fn, resolveModule: (central, id) => {
+      if (id === 60) return account;
+      if (id === 351) return sender;
+      if (id === 278) return { resolve: () => 352 };
+      if (id === 352) return () => account.handleLogout();
+    } };
+  } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/aura/mainProcess/hooks/loginHistory.js"), "utf8"), context);
+  context.module.exports.hookFunc(() => {});
+  return { history, options, account, entries, sent, shared,
+    advanceTime(milliseconds) { clockOffset += milliseconds; } };
+}
+
+test("退出原生身份的回执不会清空另一个页面身份或停用其历史记录", async (t) => {
+  const { history, account, entries } = await setupNativeReceipts(t);
+  const second = { ...user, userId: "456", token: "second-token" };
+  account.handleLogin(user);
+  account.handleLogin(second);
+  await history.queue;
+  await history.syncSso();
+  account.message = second;
+  await history.activation({ userId: user.userId, active: false });
+  assert.equal(account.message.userId, second.userId);
+  assert.equal((await history.read()).find((entry) => entry.userId === second.userId).active, true);
+  assert.equal((await history.list()).settings.primaryUserId, second.userId);
+  assert.equal(entries.get("SeewoService").pt_userid, second.userId);
+  account.onMessage({ url: "/message/user/login/info", data: { operation: "logout", userId: user.userId } });
+  assert.equal(account.message.userId, second.userId);
+});
+
+test("退出页面次账号后恢复剩余主账号的原生状态和登录组件通知", async (t) => {
+  const { history, account, entries, shared } = await setupNativeReceipts(t);
+  const second = { ...user, userId: "456", token: "second-token" };
+  account.handleLogin(user);
+  account.handleLogin(second);
+  await history.queue;
+  await history.syncSso();
+  account.message = second;
+  await history.remove(second.userId);
+  assert.equal(account.message.userId, user.userId);
+  assert.equal(shared[shared.length - 1].userId, user.userId);
+  assert.equal(entries.get("SeewoService").pt_userid, user.userId);
+  const saved = await history.read();
+  assert.equal(saved.length, 2);
+  assert.equal(saved.find((entry) => entry.userId === second.userId).active, false);
+  assert.equal((await history.list()).settings.primaryUserId, user.userId);
+});
+
+test("超过旧超时和操作数量上限的回执不会回退凭据或复活已退出账号", async (t) => {
+  const { history, account, sent, advanceTime } = await setupNativeReceipts(t);
+  account.handleLogin(user);
+  const oldest = sent[0];
+  // 推进接收时间，且加入超过原先 64 条上限的本地操作。
+  advanceTime(3600000);
+  for (let index = 0; index < 70; index++) {
+    history.restoreNativeSso({ ...user, token: `local-token-${index}` });
+  }
+  account.onMessage({ url: "/message/user/login/info", data: { ...user, token: "latest-cloud-token", operation: "login" } });
+  await history.queue;
+  account.onMessage(oldest);
+  await history.queue;
+  assert.equal(account.message.token, "latest-cloud-token");
+  assert.equal((await history.read())[0].token, "latest-cloud-token");
+  await history.remove(user.userId);
+  account.onMessage(oldest);
+  account.onMessage(oldest);
+  await history.queue;
+  assert.equal(account.message, null);
+  assert.equal((await history.read())[0].active, false);
+  account.onMessage({ url: "/message/user/login/info", data: { ...user, token: "next-cloud-token", operation: "login" } });
+  await history.queue;
+  await history.syncSso();
+  assert.equal(account.message.token, "next-cloud-token");
+  assert.equal((await history.read())[0].active, true);
+});
+
+test("多账号云端接管后关闭增强模式仍使用最新主账号", async (t) => {
+  const mode = { multi: false };
+  const { history, account, entries } = await setupNativeReceipts(t, mode);
+  account.handleLogin(user);
+  await history.queue;
+  await history.syncSso();
+  mode.multi = true;
+  account.onMessage({ url: "/message/user/login/info", data: {
+    ...user, userId: "456", token: "cloud-token", operation: "login",
+  } });
+  await history.queue;
+  await history.syncSso();
+  assert.equal((await history.readState()).settings.nativeUserId, "456");
+  mode.multi = false;
+  await history.syncSso();
+  assert.equal((await history.list()).currentUserId, "456");
+  assert.equal(account.message.userId, "456");
+  assert.deepEqual([...entries.values()].map((entry) => entry.pt_userid), ["456"]);
+});
+
+test("旧数据的原生身份在多账号同步时迁移为主账号，原生手动退出继续保留未登录", async (t) => {
+  const mode = { multi: true };
+  const { history, options, account } = await setupNativeReceipts(t, mode);
+  await fsp.writeFile(options.file, await options.protect(Buffer.from(JSON.stringify({ version: 1,
+    accounts: [{ ...user, active: true, health: "ok" }, { ...user, userId: "456", active: true, health: "ok" }],
+    settings: { primaryUserId: "456", nativeUserId: user.userId }, records: [],
+  }))));
+  await history.syncSso();
+  assert.equal((await history.readState()).settings.nativeUserId, "456");
+  mode.multi = false;
+  await history.syncSso();
+  assert.equal(account.message.userId, "456");
+  await history.remove("456");
+  await history.syncSso();
+  assert.equal((await history.list()).currentUserId, "");
+  assert.equal(account.message, null);
+  assert.equal((await history.read()).find((entry) => entry.userId === user.userId).active, true);
+});
+
+test("临时主账号在检查及扫码采集真实身份后迁移主账号设置", async (t) => {
+  for (const source of ["check", "capture"]) {
+    const { history } = await setup(t, { authenticate: async () => ({ token: user.token }),
+      validate: async () => ({ ...user, userName: "teacher" }) });
+    await history.importCsv({ content: "teacher,password123" });
+    const id = (await history.read())[0].userId;
+    await history.setPrimary({ userId: id });
+    if (source === "check") await history.check({ userId: id });
+    else { history.capture({ ...user, userName: "teacher" }); await history.queue; }
+    const list = await history.list();
+    assert.equal(list.settings.primaryUserId, user.userId);
+    assert.equal(list.group.activeIds[0], user.userId);
+    assert.equal(list.accounts.length, 1);
+  }
+});
+
 test("主账号恢复复用SeewoProxyHTTP原生发送模块，配置刷新立即重新调度", () => {
   const EventEmitter = require("node:events");
   const events = new EventEmitter();
@@ -300,6 +761,7 @@ test("主账号恢复复用SeewoProxyHTTP原生发送模块，配置刷新立即
   }
   const context = { module: { exports: {} }, global: { __HUGO_AURA_EVENT_BUS__: events },
     require(name) {
+      if (name === "crypto") return crypto;
       if (name === "../loginHistory") return { getLoginHistory: () => history };
       return { withRetry: (fn) => fn, resolveModule: (central, id) => id === 60 ? account : sender };
     } };
@@ -342,11 +804,104 @@ test("历史账号加密落盘、重启可读、更新去重且列表不包含�
   assert.equal(loggedIn[0].token, "validated-token");
   assert.equal((await restarted.read())[0].token, "validated-token");
   await restarted.remove(user.userId);
-  assert.deepEqual((await new LoginHistory(options).list()).accounts, []);
+  const saved = await new LoginHistory(options).read();
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].active, false);
+  assert.equal(saved[0].token, "validated-token");
+});
+
+test("多账号首个生效者自动成为主账号，加入、快捷登录与重启均保持展示身份", async (t) => {
+  const { history, options } = await setup(t, { isSsoEnabled: () => true });
+  history.capture(user);
+  await history.queue;
+  assert.equal((await history.list()).settings.primaryUserId, user.userId);
+  history.capture({ ...user, userId: "456" });
+  await history.queue;
+  history.account = { handleLogin(value) { this.message = value; history.capture(value); } };
+  history.logoutCurrentAccount = () => { history.account.message = null; };
+  await history.login("456");
+  await history.queue;
+  const list = await new LoginHistory(options).list();
+  assert.equal(list.mode, "multi");
+  assert.equal(list.settings.primaryUserId, user.userId);
+  assert.equal(list.currentUserId, user.userId);
+  assert.equal(list.accounts[0].userId, user.userId);
+  assert.deepEqual(list.group.effectiveIds, [user.userId, "456"]);
+  await history.activation({ userId: user.userId, active: false });
+  assert.equal((await history.list()).settings.primaryUserId, "456");
+  await history.activation({ userId: user.userId, active: true });
+  assert.equal((await history.list()).settings.primaryUserId, "456");
+  await history.remove("456");
+  assert.equal((await history.list()).settings.primaryUserId, user.userId);
+});
+
+test("已有多账号数据缺少或停用了主账号时，从原有生效账号选取并保持新增前的身份", async (t) => {
+  const { history, options } = await setup(t, { isSsoEnabled: () => true });
+  for (const primaryUserId of ["", "inactive"]) {
+    const state = { version: 1, accounts: [{ ...user, active: true },
+      { ...user, userId: "inactive", active: false }], records: [], settings: { primaryUserId } };
+    await fsp.writeFile(options.file, await options.protect(Buffer.from(JSON.stringify(state))));
+    assert.equal((await history.list()).settings.primaryUserId, user.userId);
+    history.capture({ ...user, userId: "456" });
+    await history.queue;
+    assert.equal((await new LoginHistory(options).list()).settings.primaryUserId, user.userId);
+  }
+});
+
+test("原生模式快捷登录可重新启用历史账号，当前身份持久化且失败保留原账号", async (t) => {
+  let fail = false;
+  const { history, options } = await setup(t, { validate: async (entry) => {
+    if (fail) throw new Error("网络连接失败");
+    return { ...entry, token: "validated-token" };
+  } });
+  history.capture(user);
+  history.capture({ ...user, userId: "456" });
+  await history.queue;
+  await history.deactivate(user.userId);
+  history.account = { message: { ...user, userId: "456" }, handleLogin(value) { this.message = value; } };
+  await history.login(user.userId);
+  let list = await new LoginHistory(options).list();
+  assert.equal(list.mode, "native");
+  assert.equal(list.currentUserId, user.userId);
+  assert.deepEqual(list.group.effectiveIds, [user.userId]);
+  assert.equal(list.accounts.find((entry) => entry.userId === user.userId).active, true);
+  fail = true;
+  await assert.rejects(history.login("456"), /网络/);
+  assert.equal((await history.list()).currentUserId, user.userId);
+  history.logoutCurrentAccount = () => { history.account.message = null; };
+  await history.remove(user.userId);
+  list = await new LoginHistory(options).list();
+  assert.equal(list.currentUserId, "");
+  assert.deepEqual(list.group.effectiveIds, []);
+  assert.equal(list.accounts.length, 2);
+  assert.equal(list.accounts.find((entry) => entry.userId === "456").active, true);
+});
+
+test("登录验证途中切换原生与多账号模式，旧操作不改变当前账号", async (t) => {
+  for (const initialMode of [false, true]) {
+    let multi = initialMode;
+    let release;
+    let entered;
+    const started = new Promise((resolve) => { entered = resolve; });
+    const { history } = await setup(t, { isSsoEnabled: () => multi, validate: async (entry) => {
+      entered();
+      await new Promise((resolve) => { release = resolve; });
+      return entry;
+    } });
+    history.capture(user);
+    await history.queue;
+    history.account = { handleLogin() { assert.fail("模式已改变，不应继续登录"); } };
+    const pending = history.login(user.userId);
+    await started;
+    multi = !multi;
+    release();
+    await assert.rejects(pending, /账号状态已改变/);
+    assert.equal(history.pendingLogin, false);
+  }
 });
 
 test("主账号展示设置持久化置顶，六个名额始终包含主账号且不会触发登录", async (t) => {
-  const { history, options } = await setup(t);
+  const { history, options } = await setup(t, { isSsoEnabled: () => true });
   for (let index = 0; index < 9; index++) history.capture({ ...user, userId: String(index) });
   await history.queue;
   const loggedIn = [];
@@ -364,7 +919,9 @@ test("主账号展示设置持久化置顶，六个名额始终包含主账号�
   list = await restarted.list();
   assert.equal(list.group.activeIds[0], "4");
   assert.ok(list.group.activeIds.length <= 6);
-  await assert.rejects(restarted.activation({ userId: "4", active: false }), /主账号/);
+  await restarted.activation({ userId: "4", active: false });
+  assert.notEqual((await restarted.list()).settings.primaryUserId, "4");
+  await restarted.setPrimary({ userId: "4" });
   await restarted.setSettings({ rotationEnabled: false });
   await restarted.activation({ userId: "0", active: true });
   list = await restarted.list();
@@ -373,10 +930,11 @@ test("主账号展示设置持久化置顶，六个名额始终包含主账号�
   await restarted.reorder({ userIds: list.accounts.map((entry) => entry.userId).reverse() });
   assert.equal((await restarted.list()).accounts[0].userId, "4");
   await restarted.remove("4");
-  assert.equal((await restarted.list()).settings.primaryUserId, "");
+  assert.notEqual((await restarted.list()).settings.primaryUserId, "4");
+  assert.ok((await restarted.list()).settings.primaryUserId);
 });
 
-test("快捷登录与主账号展示设置独立，移除账号不能再设为主账号", async (t) => {
+test("快捷登录与主账号展示设置独立，退出账号保留历史且可重新设为主账号", async (t) => {
   let fail = false;
   const { history } = await setup(t, { validate: async (saved) => {
     if (fail) throw new Error("凭据失效");
@@ -392,7 +950,10 @@ test("快捷登录与主账号展示设置独立，移除账号不能再设为�
   await assert.rejects(history.login("456"), /凭据失效/);
   assert.equal((await history.list()).settings.primaryUserId, user.userId);
   await history.remove("456");
-  await assert.rejects(history.setPrimary({ userId: "456" }), /已移除/);
+  assert.equal((await history.read()).find((entry) => entry.userId === "456").active, false);
+  await history.setPrimary({ userId: "456" });
+  assert.equal((await history.list()).settings.primaryUserId, "456");
+  assert.equal((await history.read()).find((entry) => entry.userId === "456").active, true);
 });
 
 test("校验失败保留历史记录且不会调用原版登录", async (t) => {
@@ -402,6 +963,81 @@ test("校验失败保留历史记录且不会调用原版登录", async (t) => {
   await assert.rejects(history.login(user.userId), /凭据失效/);
   assert.equal((await history.list()).accounts.length, 1);
   assert.equal(history.pendingLogin, false);
+});
+
+test("快捷登录准备阶段错误写入日志，并发拒绝保留正在登录状态", async (t) => {
+  const warnings = [];
+  t.mock.method(console, "warn", (...args) => { warnings.push(args.join(" ")); });
+  const { history } = await setup(t);
+  await assert.rejects(history.login(user.userId), /尚未就绪/);
+  history.account = { handleLogin() {} };
+  history.pendingLogin = true;
+  await assert.rejects(history.login(user.userId), /正在登录/);
+  assert.equal(history.pendingLogin, true);
+  history.pendingLogin = false;
+  history.isEnabled = () => false;
+  await assert.rejects(history.login(user.userId), /已关闭/);
+  assert.equal(warnings.length, 3);
+  assert.ok(warnings.every((line) => line.includes("QuickLogin") && line.includes('"stage":"prepare"')));
+  assert.ok(warnings.some((line) => line.includes("尚未就绪")));
+  assert.ok(warnings.some((line) => line.includes("正在登录")));
+  assert.ok(warnings.some((line) => line.includes("已关闭")));
+});
+
+test("快捷登录失败通过现有日志器真实落盘，凭据存储失败仍有诊断记录", async (t) => {
+  const { options } = await setup(t);
+  const directory = path.dirname(options.file);
+  const script = `
+    const path = require("path");
+    const assert = require("assert/strict");
+    const root = process.argv[2];
+    global.__HUGO_AURA__ = { auraDir: process.argv[1] };
+    require(path.join(root, "src/aura/init/main/logger")).initLogger("quick-login-test");
+    const { LoginHistory } = require(path.join(root, "src/aura/mainProcess/loginHistory"));
+    (async () => {
+      const secret = "fixture-sensitive-password-cookie-token";
+      const networkError = Object.assign(new Error("网络 " + secret), { code: "ETIMEDOUT" });
+      const history = new LoginHistory({ file: path.join(process.argv[1], "history.bin"),
+        protect: async (data) => data, unprotect: async (data) => data,
+        validate: async () => { throw networkError; } });
+      history.account = { handleLogin() {} };
+      history.capture({ userId: "fixture-user", token: secret, nickName: "fixture" });
+      await history.queue;
+      await assert.rejects(history.login("fixture-user"), /网络/);
+      history.authorize = async () => { throw new Error("口令 " + secret); };
+      await assert.rejects(history.login("fixture-user"), /口令/);
+      history.authorize = async () => JSON.stringify(null);
+      history.validate = async (saved) => saved;
+      await assert.rejects(history.login("missing-account"), /已移除/);
+      await history.importCsv({ content: "fixture-teacher," + secret });
+      const temporary = (await history.read()).find((entry) => entry.userId.startsWith("password:"));
+      history.authenticate = async () => { throw new Error(secret); };
+      await assert.rejects(history.login(temporary.userId));
+      const save = history.save.bind(history);
+      history.save = async () => { throw Object.assign(new Error(secret), { code: "ENOSPC" }); };
+      await assert.rejects(history.login("fixture-user"));
+      history.save = save;
+      history.account.handleLogin = async () => { throw Object.assign(new Error(secret), { code: secret }); };
+      await assert.rejects(history.login("fixture-user"));
+      history.validate = async () => { throw networkError; };
+      history.change = async () => { throw new Error("storage " + secret); };
+      await assert.rejects(history.login("fixture-user"), /网络/);
+      history.stop();
+    })().catch(() => { process.exitCode = 1; });
+  `;
+  await require("node:util").promisify(require("node:child_process").execFile)(process.execPath,
+    ["-e", script, directory, path.resolve(__dirname, "..")], { timeout: 15000, windowsHide: true });
+  const logs = await fsp.readdir(path.join(directory, "logs"));
+  assert.equal(logs.length, 1);
+  const content = await fsp.readFile(path.join(directory, "logs", logs[0]), "utf8");
+  assert.ok(content.includes("[WARN]"));
+  assert.ok(content.includes("[HugoAura / LoginHistory / QuickLogin]"));
+  for (const stage of ["authorize", "read-account", "password-login", "validate", "save-credentials", "apply-login"]) {
+    assert.ok(content.includes(`"stage":"${stage}"`));
+  }
+  assert.ok(content.includes('"code":"ETIMEDOUT"'));
+  assert.ok(content.includes("Failed to save failure record"));
+  assert.ok(!content.includes("fixture-sensitive-password-cookie-token"));
 });
 
 test("历史列表返回真实头像，缺少头像的同步保留已保存头像且不泄露凭据", async (t) => {
@@ -431,7 +1067,7 @@ test("校验中移除账号或手动退出，会取消正在进行的快捷登�
     else history.revision++;
     finish(user);
     await assert.rejects(pending, /状态已改变/);
-    if (action === "remove") assert.equal((await history.list()).accounts.length, 0);
+    if (action === "remove") assert.equal((await history.read())[0].active, false);
   }
 });
 
@@ -497,7 +1133,8 @@ test("增强关闭后停止采集和刷新，并取消正在校验的快捷登�
 test("普通登录和扫码同步都保存账号，重复安装保持幂等", () => {
   const captured = [];
   let starts = 0;
-  const history = { capture: (value) => captured.push(value), revision: 0, start: () => { starts++; } };
+  const history = { capture: (value) => captured.push(value), revision: 0, start: () => { starts++; },
+    isEnabled: () => true, async remove() {} };
   const account = {
     message: null,
     handleLogin(value) { this.message = value; },
@@ -507,6 +1144,7 @@ test("普通登录和扫码同步都保存账号，重复安装保持幂等", ()
   const context = {
     module: { exports: {} },
     require(name) {
+      if (name === "crypto") return crypto;
       if (name === "../loginHistory") return { getLoginHistory: () => history };
       return {
         withRetry: (fn) => fn,
@@ -520,7 +1158,7 @@ test("普通登录和扫码同步都保存账号，重复安装保持幂等", ()
   context.module.exports.hookFunc(() => {});
   assert.equal(account.handleLogin, installed);
   account.handleLogin(user);
-  account.onMessage({ url: "/message/user/login/info", data: { ...user, operation: "login" } });
+  account.onMessage({ url: "/message/user/login/info", data: { ...user, token: "cloud-token", operation: "login" } });
   assert.equal(captured.length, 2);
   assert.equal(starts, 1);
   assert.equal(history.account, account);
@@ -563,7 +1201,8 @@ test("多个进程实例并发保存不会丢账号，校验中被另一实例�
   await other.remove(user.userId);
   finish({ ...user, token: "new-token" });
   await assert.rejects(pending, /历史账号已改变/);
-  assert.equal((await history.list()).accounts.length, 1);
+  assert.equal((await history.list()).accounts.length, 2);
+  assert.equal((await history.read()).find((entry) => entry.userId === user.userId).active, false);
 });
 
 test("参考项目的校验协议只发送固定 HTTPS 请求，失效或错号不会通过", async () => {
@@ -606,7 +1245,7 @@ test("参考项目的校验协议只发送固定 HTTPS 请求，失效或错号�
   await assert.rejects(validate(user), /已失效/);
 });
 
-test("旧版 DOM 登录页在右侧挂载，页签可切换，单击登录并可移除账号", async () => {
+test("旧版 DOM 登录页在右侧挂载，单击退出后历史账号保留且快捷登录停用", async () => {
   class Element {
     constructor(tag) {
       this.tag = tag;
@@ -632,7 +1271,7 @@ test("旧版 DOM 登录页在右侧挂载，页签可切换，单击登录并可
   const content = new Element("div");
   body.append(background, content);
   const calls = [];
-  let accounts = [user];
+  let accounts = [{ ...user }];
   let loginSuccess = false;
   let closed = false;
   let pendingNavigation = false;
@@ -647,10 +1286,10 @@ test("旧版 DOM 登录页在右侧挂载，页签可切换，单击登录并可
         return { success: true, data: pending };
       }
       calls.push([channel, id]);
-      if (channel.endsWith("list")) return { success: true, data: { accounts } };
+      if (channel.endsWith("list")) return { success: true, data: { accounts, mode: "multi" } };
       if (channel.endsWith("login")) return { success: loginSuccess, error: "凭据已失效" };
       if (channel.endsWith("importCookies")) return { success: true, data: { added: 0, skipped: 1 } };
-      accounts = [];
+      accounts[0].active = false;
       return { success: true };
     },
     send(channel, data) {
@@ -694,12 +1333,18 @@ test("旧版 DOM 登录页在右侧挂载，页签可切换，单击登录并可
   await settle();
   const importEntry = body.querySelectorAll("button").find((element) => element.textContent === "导入数据");
   assert.ok(importEntry);
+  const toolbar = body.querySelectorAll("div").find((element) => element.children.includes(importEntry));
+  assert.deepEqual(toolbar.children.filter((element) => element.tag === "button").slice(0, 4)
+    .map((element) => element.textContent), ["导入数据", "刷新列表", "检查全部", "刷新全部凭据"]);
+  assert.ok(!body.querySelectorAll("button").some((element) => /保存.*密码|添加密码账号/.test(element.textContent)));
   importEntry.onclick();
   await settle();
   assert.equal(calls.filter(([channel]) => channel.endsWith("importCookies")).length, 1);
   assert.equal(panel.children[0].dataset.pageKey, "accounts");
   const button = body.querySelectorAll("button").find((element) => element.textContent === "快捷登录");
   assert.ok(button);
+  const accountActions = body.querySelectorAll("div").find((element) => element.children.includes(button));
+  assert.ok(accountActions.children.some((element) => element.title === "退出登录"));
   button.onclick();
   button.onclick();
   await settle();
@@ -716,7 +1361,10 @@ test("旧版 DOM 登录页在右侧挂载，页签可切换，单击登录并可
   assert.ok(body.querySelectorAll("button").some((element) => element.attributes["aria-label"] === "不加入分组"));
   body.querySelectorAll("button").find((element) => element.title === "退出登录").onclick();
   await settle();
-  assert.ok(!body.querySelectorAll("button").some((element) => element.textContent === "快捷登录"));
+  const inactiveLogin = body.querySelectorAll("button").find((element) => element.textContent === "快捷登录");
+  assert.ok(inactiveLogin);
+  assert.equal(inactiveLogin.disabled, true);
+  assert.ok(body.querySelectorAll("button").some((element) => element.attributes["aria-label"] === "添加进分组"));
   tabs.children[0].onclick();
   assert.equal(panel.hidden, true);
 });
@@ -894,7 +1542,7 @@ test("刷新期间账号被删除或重新登录，旧结果不会覆盖更新",
     finish();
     assert.equal((await pending).skipped, 1);
     const entries = await history.read();
-    if (action === "remove") assert.equal(entries.length, 0);
+    if (action === "remove") { assert.equal(entries.length, 1); assert.equal(entries[0].active, false); }
     else assert.equal(entries[0].token, "latest-login-token");
   }
 });
@@ -1034,7 +1682,7 @@ test("登录窗口正常 IPC 入口可编辑和迁移账号包，文件路径由
   assert.equal((await invoke("export", { password: "package-pass", filePath: "ignored-path" })).success, true);
   assert.ok((await fsp.readFile(filePath, "utf8")).includes("HugoAura-Accounts"));
   assert.equal((await invoke("remove", "123")).success, true);
-  assert.equal((await invoke("import", { password: "package-pass", content: "ignored-content" })).data.added, 1);
+  assert.equal((await invoke("import", { password: "package-pass", content: "ignored-content" })).data.skipped, 1);
   assert.equal((await history.read())[0].token, user.token);
   canceled = true;
   assert.equal((await invoke("import", { password: "package-pass" })).data.canceled, true);
@@ -1100,7 +1748,7 @@ test("加密滚动备份可恢复账号，恢复保持当前口令并保留恢�
   const name = await history.createBackup({});
   await history.setSettings({ newPin: "keep-current-pin", autoRefresh: true });
   await history.remove(user.userId);
-  assert.equal((await history.list()).accounts.length, 0);
+  assert.equal((await history.list()).accounts[0].active, false);
   await assert.rejects(history.restoreBackup({ name, pin: "wrong" }), /口令/);
   assert.equal((await history.restoreBackup({ name, pin: "keep-current-pin" })).restored, 1);
   assert.equal((await history.list()).accounts[0].userId, user.userId);
@@ -1183,7 +1831,7 @@ test("并发清理已枚举备份时仍可列出其余备份", async () => {
   assert.equal(entries[0].name, valid);
 });
 
-test("密码账号验证保存，令牌失效后正常密码登录并关联原有账号", async (t) => {
+test("已有密码账号在移除保存入口后仍可刷新失效令牌并快捷登录", async (t) => {
   let authentications = 0;
   const { history, options } = await setup(t, {
     authenticate: async ({ loginName, password }) => {
@@ -1195,8 +1843,8 @@ test("密码账号验证保存，令牌失效后正常密码登录并关联原�
       return { ...user, token: saved.token, userName: "teacher" };
     },
   });
-  history.account = { handleLogin: () => assert.fail("保存密码不应直接切换当前账号") };
-  await history.savePassword({ loginName: "teacher", password: "saved-secret", remark: "教师" });
+  await history.importCsv({ content: "teacher,saved-secret,教师" });
+  await history.check({});
   assert.equal(authentications, 1);
   await history.enqueue(() => history.change((state) => { state.accounts[0].token = "expired-token"; }));
   let loggedIn;
@@ -1215,6 +1863,7 @@ test("批量密码账号首次校验用服务端身份替换临时 ID，保留�
   await history.importCsv({ content: "teacher,password123,常用" });
   const id = (await history.read())[0].userId;
   assert.ok(id.startsWith("password:"));
+  await history.setPrimary({ userId: id });
   history.account = { handleLogin: (value) => assert.equal(value.userId, user.userId) };
   await history.login(id);
   const entries = await history.read();
@@ -1222,23 +1871,28 @@ test("批量密码账号首次校验用服务端身份替换临时 ID，保留�
   assert.equal(entries[0].userId, user.userId);
   assert.equal(entries[0].password, "password123");
   assert.equal(entries[0].remark, "常用");
+  assert.equal((await history.list()).settings.primaryUserId, user.userId);
 });
 
-test("密码验证期间另一实例删除账号，保存操作不会恢复已删除账号", async (t) => {
+test("密码账号校验期间另一实例删除账号，验证操作不会恢复已删除账号", async (t) => {
   let release, started;
   const ready = new Promise((resolve) => { started = resolve; });
   const { history, options } = await setup(t, {
     authenticate: async () => { started(); await new Promise((resolve) => { release = resolve; }); return { token: user.token }; },
     validate: async () => user,
   });
-  history.capture(user);
-  await history.queue;
-  const pending = history.savePassword({ userId: user.userId, loginName: "teacher", password: "password123" });
+  await history.importCsv({ content: "teacher,password123" });
+  const id = (await history.read())[0].userId;
+  const pending = history.check({ userId: id });
   await ready;
-  await new LoginHistory(options).remove(user.userId);
+  await new LoginHistory(options).remove(id);
   release();
-  await assert.rejects(pending, /已改变/);
-  assert.equal((await history.read()).length, 0);
+  await pending;
+  const saved = await history.read();
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].userId, id);
+  assert.equal(saved[0].active, false);
+  assert.equal(saved[0].token, "");
 });
 
 test("参考项目二进制和 JSON 账号包正常口令迁移，缺失扫码凭据明确标记", async (t) => {
@@ -1389,14 +2043,15 @@ test("新增 IPC 文件入口导入 GBK CSV、参考配置并导出脱敏诊断"
   history.capture(user); await history.queue;
   const handlers = new Map(), sender = { mainFrame: {} }, window = { webContents: sender };
   let filePath = path.join(path.dirname(options.file), "source.csv");
-  let saveOptions;
+  const documents = path.join(path.dirname(options.file), "Documents");
+  let saveDialogs = 0;
   const context = { module: { exports: {} }, Buffer,
     global: { __HUGO_AURA__: { hookedWindows: new Map([["login", window]]) }, __HUGO_AURA_CONFIG__: { networkRewrite: { "appearance/keepLoginEntry": { enabled: true } }, auraSettings: { loginEnhancement: true } } },
     require(name) {
       if (name === "../../../mainProcess/loginHistory") return { getLoginHistory: () => history };
-      if (name === "electron") return { dialog: {
+      if (name === "electron") return { app: { getPath: (key) => { assert.equal(key, "documents"); return documents; } }, dialog: {
         showOpenDialog: async () => ({ canceled: false, filePaths: [filePath] }),
-        showSaveDialog: async (window, options) => { saveOptions = options; return { canceled: false, filePath }; },
+        showSaveDialog: async () => { saveDialogs++; return { canceled: false, filePath }; },
       } };
       return require(name.startsWith(".") ? path.resolve(__dirname, "../src/aura/init/main/ipcModules", name) : name);
     },
@@ -1421,19 +2076,26 @@ test("新增 IPC 文件入口导入 GBK CSV、参考配置并导出脱敏诊断"
   const diagnostic = await fsp.readFile(filePath, "utf8");
   assert.ok(!diagnostic.includes("new-secret")); assert.ok(!diagnostic.includes("ref-secret"));
   assert.ok(!diagnostic.includes(user.token)); assert.ok(!diagnostic.includes("teacher"));
-  filePath = path.join(path.dirname(options.file), "cookies.json");
+  const dialogsBeforeExport = saveDialogs;
   const exported = await invoke("exportCookies", { userId: user.userId });
   assert.equal(exported.success, true);
   assert.equal(exported.data.exported, true);
-  assert.equal(saveOptions.defaultPath, "测试账号_cookie.json");
+  assert.equal(exported.data.filePath, path.join(documents, "测试账号_cookie.json"));
+  assert.equal(saveDialogs, dialogsBeforeExport);
+  assert.equal(handlers.has("$aura.loginHistory.savePassword"), false);
   assert.ok(!JSON.stringify(exported).includes(user.token));
+  filePath = exported.data.filePath;
+  const repeats = await Promise.all([invoke("exportCookies", { userId: user.userId }),
+    invoke("exportCookies", { userId: user.userId })]);
+  assert.deepEqual(repeats.map((result) => path.basename(result.data.filePath)).sort(),
+    ["测试账号_cookie (2).json", "测试账号_cookie (3).json"]);
   const cookies = JSON.parse(await fsp.readFile(filePath, "utf8"));
   assert.equal(cookies.accounts.length, 1);
   assert.equal(cookies.accounts[0].cookies[0].value, user.token);
   await history.remove(user.userId);
   const imported = await invoke("importCookies");
   assert.equal(imported.success, true);
-  assert.equal(imported.data.added, 1);
+  assert.equal(imported.data.skipped, 1);
   assert.equal((await history.read()).find((entry) => entry.userId === user.userId).token, user.token);
   assert.equal((await handlers.get("$aura.loginHistory.exportCookies")({ sender: {} }, {})).success, false);
   assert.equal((await invoke("exportCookies", { userId: [] })).success, false);
