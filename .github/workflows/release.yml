@@ -65,11 +65,12 @@ jobs:
         run: |
           cd ./HugoAura-Code
 
-          # 版本类型由 tag 决定: 带 rc / beta / alpha / pre 视为预发布, 否则为正式版
+          # 带预发布后缀的版本发布为 GitHub Pre-release。
           case "${TAG_NAME}" in
-            *-rc*|*-beta*|*-alpha*|*-pre*) RELEASE_TYPE="🧪 预发布版 (Pre-release)" ;;
-            *) RELEASE_TYPE="✅ 正式版 (Stable Release)" ;;
+            *-*) RELEASE_TYPE="🧪 预发布版 (Pre-release)"; IS_PRERELEASE=true ;;
+            *) RELEASE_TYPE="✅ 正式版 (Stable Release)"; IS_PRERELEASE=false ;;
           esac
+          echo "IS_PRERELEASE=$IS_PRERELEASE" >> "$GITHUB_ENV"
 
           # 上一版本 tag (按创建时间排序, 排除当前 tag): 用于生成"完整更新日志"的 compare 链接。
           # 只接受 v<数字>.<数字>.<数字> 形式的版本 tag: pack.yml 产生的
@@ -193,6 +194,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          RELEASE_FLAGS=(--latest)
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            RELEASE_FLAGS=(--prerelease --latest=false)
+          fi
           gh release create "$TAG_NAME" \
             "$GITHUB_WORKSPACE/Artifacts/aura.zip" \
             "$GITHUB_WORKSPACE/Artifacts/core.zip" \
@@ -201,12 +206,13 @@ jobs:
             --notes-file "$GITHUB_WORKSPACE/rel_msg.txt" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
-            --latest
+            "${RELEASE_FLAGS[@]}"
 
       # 用 GITHUB_TOKEN 创建的 Release 不会再触发其它 workflow (GitHub 防递归),
       # 因此 trigger-install-upd.yml 的 release:published 收不到事件 —— v0.3.1
       # 就没有通知到 installer 仓库。这里用 PAT 显式补一次 repository dispatch。
       - name: Notify installer repo
+        if: env.IS_PRERELEASE != 'true'
         env:
           INSTALL_PAT: ${{ secrets.AURA_INSTALL_REPO_PAT }}
         run: |

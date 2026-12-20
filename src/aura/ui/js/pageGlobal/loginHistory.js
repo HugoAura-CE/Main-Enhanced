@@ -491,7 +491,7 @@
     csvPage.appendChild(csvActions);
 
     const backups = createPage("backups", "历史账号备份与恢复");
-    backups.appendChild(element("p", "自动备份保留最近 30 天内的 12 份。恢复会替换历史账号和记录，当前切换口令及刷新设置继续生效。"));
+    backups.appendChild(element("p", "自动备份保留最近 30 天内的 12 份。恢复会合并历史账号、还原同账号的备份信息及操作记录，保留备份外的账号。当前切换口令及刷新设置继续生效。"));
     const backupList = element("div");
     const refreshBackups = async (pin) => {
       const entries = await invoke("listBackups", { pin });

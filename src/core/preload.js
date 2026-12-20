@@ -1,6 +1,6 @@
 // @ts-check
 
-const __AURA_VERSION__ = "v0.3.2";
+const __AURA_VERSION__ = "v0.3.3-beta.1";
 
 (() => {
   if (require.main) return; // 如果只是导入 Aura Version, 不运行闭包逻辑

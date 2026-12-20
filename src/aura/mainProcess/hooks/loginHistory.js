@@ -41,11 +41,15 @@ const hookFunc = (central) => {
       rememberOperation(account.message, "logout");
       return manualLogout();
     };
-    history.start();
+    history.onSessionReset = (users) => {
+      rememberOperation(account.message, "login");
+      for (const user of users) rememberOperation(user, "login");
+    };
+    if (history.isAutoLoginEnabled?.() === false) rememberOperation(account.message, "login");
+    history.start(account.message);
     const eventBus = typeof global === "undefined" ? null : global.__HUGO_AURA_EVENT_BUS__;
     eventBus?.on("$aura.config.refreshConfig", () => {
-      history.ssoGeneration++;
-      history.scheduleSsoSync();
+      history.refreshConfig();
     });
     const originalLogin = account.handleLogin;
     const originalLogout = account.handleLogout;
@@ -82,6 +86,17 @@ const hookFunc = (central) => {
       const accountMessage = message?.url === "/message/user/login/info";
       const operation = message?.data?.operation;
       if (accountMessage && localOperations.has(operationKey(message.data, operation))) return;
+      if (accountMessage && operation === "login") {
+        const user = message.data;
+        if (typeof user.token !== "string" || !user.token.trim() ||
+            !["string", "number"].includes(typeof user.userId) || !String(user.userId).trim()) return;
+        // 外部认证接管页面时，清除上一次本地登录留下的自动退出计时。
+        let timers = resolveModule(central, 28);
+        const isTimer = (value) => typeof value?.add === "function" && typeof value?.delete === "function";
+        if (!isTimer(timers)) timers = resolveByScan?.(central, ["timingList"], isTimer)?.mod;
+        if (isTimer(timers)) timers.delete("user-login");
+        else console.warn("[HugoAura / LoginHistory] Native login timer unavailable");
+      }
       // 原生控制器会无条件处理 logout，先隔离其他身份的退出通知。
       if (accountMessage && operation === "logout" && message.data.userId != null &&
           String(message.data.userId).trim() !== String(this.message?.userId).trim()) return;
@@ -97,7 +112,6 @@ const hookFunc = (central) => {
       return result;
     };
     account.__auraLoginHistory = true;
-    if (account.message?.token) history.capture(account.message, "cloud");
     return true;
   }, { label: "LoginHistory" })();
 };

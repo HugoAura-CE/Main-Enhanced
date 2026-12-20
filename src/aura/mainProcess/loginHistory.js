@@ -48,6 +48,7 @@ const normalizeEntry = (entry) => {
   if (password && (!loginName || password.length > 128 || loginName.length > 256)) throw new Error("密码账号格式无效");
   return { ...user, token: pending ? "" : user.token, password, loginName,
     needsCredentials: entry.needsCredentials === true, active: entry.active !== false,
+    activationRevision: Number.isSafeInteger(entry.activationRevision) && entry.activationRevision >= 0 ? entry.activationRevision : 0,
     lastUsed: Number(entry.lastUsed) || 0,
     remark: typeof entry.remark === "string" ? entry.remark.slice(0, 80) : "",
     tags: Array.isArray(entry.tags) ? entry.tags.filter((tag) => typeof tag === "string").slice(0, 10) : [],
@@ -146,9 +147,14 @@ const exchangeToken = (saved) => new Promise((resolve, reject) => {
 class LoginHistory {
   constructor({ file, legacyFile, protect, unprotect, validate = validateToken, exchange = exchangeToken,
     authenticate = passwordLogin, probe = probeAccountService, isEnabled = () => true,
-    isSsoEnabled = () => false, sso = null }) {
+    isSsoEnabled = () => false, isAutoLoginEnabled = () => false, sso = null }) {
     this.isEnabled = isEnabled;
     this.isSsoEnabled = isSsoEnabled;
+    this.isAutoLoginEnabled = isAutoLoginEnabled;
+    this.lastSsoMode = isSsoEnabled();
+    this.sessionResetVersion = 0;
+    this.sessionResetApplied = 0;
+    this.sessionResetCount = 0;
     this.file = file;
     this.legacyFile = legacyFile;
     this.migrationPromise = null;
@@ -312,7 +318,7 @@ class LoginHistory {
     state.records = state.records.slice(-200);
   }
 
-  async save(user, expectedToken, source = "capture", pinSignature, expectedId = user.userId, expectedActive) {
+  async save(user, expectedToken, source = "capture", pinSignature, expectedId = user.userId, expectedActive, expectedActivationRevision) {
     const normalized = normalizeUser(user);
     expectedId = String(expectedId).trim();
     await this.change((state) => {
@@ -322,7 +328,8 @@ class LoginHistory {
       }
       if (expectedToken !== undefined &&
           !accounts.some((entry) => entry.userId === expectedId && entry.token === expectedToken &&
-            (expectedActive === undefined || entry.active === expectedActive))) {
+            (expectedActive === undefined || entry.active === expectedActive) &&
+            (expectedActivationRevision === undefined || entry.activationRevision === expectedActivationRevision))) {
         throw new Error("历史账号已改变，请刷新列表重试");
       }
       if (source === "quick" && this.isSsoEnabled() && !selectGroup(state).activeIds.includes(expectedId)) {
@@ -342,8 +349,16 @@ class LoginHistory {
         state.settings.primaryUserId = entry.userId;
       }
       if (source === "capture" || source === "cloud") {
+        entry.activationRevision = (previous?.activationRevision || 0) + 1;
         entry.active = true;
-        if (!this.isSsoEnabled()) state.settings.nativeUserId = entry.userId;
+        if (!this.isSsoEnabled()) {
+          for (const account of accounts) {
+            if (account !== entry && account.active) account.activationRevision++;
+            account.active = account === entry;
+          }
+          state.settings.nativeUserId = entry.userId;
+          state.settings.primaryUserId = entry.userId;
+        }
       }
       if (source === "cloud") {
         state.settings.primaryUserId = entry.userId;
@@ -416,6 +431,7 @@ class LoginHistory {
       if (signature !== JSON.stringify(state.settings.pin || null)) throw new Error("账号口令已改变，请重试");
       const entry = state.accounts.find((account) => account.userId === userId);
       if (!entry) throw new Error("该账号已移除，请刷新列表");
+      entry.activationRevision++;
       entry.active = true;
       state.settings.primaryUserId = entry.userId;
       state.settings.groupIndex = 0;
@@ -430,6 +446,7 @@ class LoginHistory {
       if (signature !== JSON.stringify(state.settings.pin || null)) throw new Error("账号口令已改变，请重试");
       const account = state.accounts.find((entry) => entry.userId === userId);
       if (!account) throw new Error("该账号已移除");
+      account.activationRevision++;
       if (!active && userId === state.settings.primaryUserId) state.settings.primaryUserId = "";
       if (userId === state.settings.primaryUserId) {
         account.active = true;
@@ -480,7 +497,7 @@ class LoginHistory {
           if (state.accounts.length >= MAX_ACCOUNTS) throw new Error("最多保存 1000 个账号");
           state.accounts.push(normalizeEntry({ ...entry, userId: `password:${randomBytes(16).toString("hex")}`,
             userName: entry.loginName, token: entry.token || "", needsCredentials: !entry.password && !entry.token,
-            credentialSavedAt: Date.now(), health: "unknown" }));
+            credentialSavedAt: Date.now(), health: "unknown", active: false }));
           added++;
         }
       }
@@ -545,8 +562,11 @@ class LoginHistory {
     } catch { throw new Error("备份无法读取或已损坏，请确认使用原 Windows 用户"); }
     await this.enqueue(() => this.change(async (state) => {
       if (signature !== JSON.stringify(state.settings.pin || null)) throw new Error("账号口令已改变，请重试");
+      const restoredIds = new Set(restored.accounts.map((entry) => entry.userId));
+      const accounts = [...restored.accounts, ...state.accounts.filter((entry) => !restoredIds.has(entry.userId))];
+      if (accounts.length > MAX_ACCOUNTS) throw new Error("合并恢复后超过 1000 个账号，请先手动整理历史账号");
       await this.backups.archive(await fs.readFile(this.file), "restore", true);
-      state.accounts = restored.accounts;
+      state.accounts = accounts;
       state.records = Array.isArray(restored.records) ? restored.records.slice(-200) : [];
       state.settings.groupIndex = 0;
     }));
@@ -743,7 +763,7 @@ class LoginHistory {
         // 保留本机已有账号及其更新的凭据。
         if (existing.has(entry.userId)) continue;
         existing.add(entry.userId);
-        added.push(entry);
+        added.push({ ...entry, active: false });
       }
       if (state.accounts.length + added.length > MAX_ACCOUNTS) throw new Error("最多保存 1000 个账号");
       state.accounts.push(...added);
@@ -788,7 +808,7 @@ class LoginHistory {
         // 快捷登录始终会重新校验账号 ID，尚未验证的凭据仅存于主进程。
         const stored = await this.enqueue(() => this.change((state) => {
           const account = state.accounts.find((entry) => entry.userId === userId);
-          if (!account || account.active !== saved.active || account.token !== saved.token || account.password !== saved.password || account.loginName !== saved.loginName) return false;
+          if (!account || account.activationRevision !== saved.activationRevision || account.active !== saved.active || account.token !== saved.token || account.password !== saved.password || account.loginName !== saved.loginName) return false;
           account.token = credential.token;
           account.credentialSavedAt = observedAt;
           account.health = "unknown";
@@ -806,7 +826,7 @@ class LoginHistory {
         observedAt = Date.now();
         const stored = await this.enqueue(() => this.change((state) => {
           const account = state.accounts.find((entry) => entry.userId === userId);
-          if (!account || account.active !== saved.active || account.token !== expectedToken || account.password !== saved.password || account.loginName !== saved.loginName) return false;
+          if (!account || account.activationRevision !== saved.activationRevision || account.active !== saved.active || account.token !== expectedToken || account.password !== saved.password || account.loginName !== saved.loginName) return false;
           account.token = credential.token; account.credentialSavedAt = observedAt;
           return true;
         }));
@@ -819,7 +839,7 @@ class LoginHistory {
     } catch (error) { failure = error; validated = undefined; }
     return this.enqueue(() => this.change((state) => {
       const account = state.accounts.find((entry) => entry.userId === userId);
-      if (!account || account.active !== saved.active || account.token !== expectedToken || account.password !== saved.password || account.loginName !== saved.loginName) return { skipped: true };
+      if (!account || account.activationRevision !== saved.activationRevision || account.active !== saved.active || account.token !== expectedToken || account.password !== saved.password || account.loginName !== saved.loginName) return { skipped: true };
       account.checkedAt = Date.now();
       account.health = failure ? failureState(failure) : "ok";
       const age = observedAt ? Math.max(0, Date.now() - observedAt) : 0;
@@ -900,7 +920,54 @@ class LoginHistory {
     return primary?.active !== false && primary?.token && !primary.needsCredentials ? [primary] : [];
   }
 
+  observeSsoMode() {
+    const multi = this.isSsoEnabled();
+    if (this.lastSsoMode && !multi) {
+      this.sessionResetVersion++;
+      this.revision++;
+    }
+    this.lastSsoMode = multi;
+  }
+
+  async prepareSessionState() {
+    const version = this.sessionResetVersion;
+    const current = await this.readState();
+    const multi = this.isSsoEnabled();
+    const reset = this.sessionResetApplied !== version || (current.settings.lastSsoMode === true && !multi);
+    if (reset || current.settings.lastSsoMode !== multi) {
+      await this.change((state) => {
+        if (reset) {
+          this.onSessionReset?.(state.accounts);
+          for (const entry of state.accounts) {
+            entry.active = false;
+            entry.activationRevision++;
+          }
+          state.settings.primaryUserId = "";
+          state.settings.nativeUserId = "";
+          state.settings.groupIndex = 0;
+        }
+        state.settings.lastSsoMode = multi;
+      });
+      this.sessionResetApplied = version;
+      if (reset) this.sessionResetCount++;
+    }
+    return this.readState();
+  }
+
+  refreshConfig() {
+    this.observeSsoMode();
+    this.ssoGeneration++;
+    const pending = this.enqueue(() => this.prepareSessionState());
+    pending.catch(() => {
+      this.lastError = "重置账号生效状态失败，程序将自动重试";
+      console.warn("[HugoAura / LoginHistory] Failed to reset active accounts");
+    });
+    this.scheduleSsoSync();
+    return pending;
+  }
+
   syncSso() {
+    this.observeSsoMode();
     if (!this.sso || this.stopped) {
       this.ssoStatus = null;
       return Promise.resolve();
@@ -917,7 +984,7 @@ class LoginHistory {
       await fs.mkdir(path.dirname(this.file), { recursive: true });
       await withAuditFileLock(`${this.file}.sso`, async () => {
         const state = await this.enqueue(async () => {
-          let current = await this.readState();
+          let current = await this.prepareSessionState();
           if (enabled && multi && current.settings.nativeUserId !== current.settings.primaryUserId) {
             await this.change(() => {});
             current = await this.readState();
@@ -962,7 +1029,8 @@ class LoginHistory {
         this.ssoStatus = { ok: result.published === result.selected, published: result.published,
           selected: result.selected, checkedAt: result.checkedAt,
           detail: !enabled ? "登录功能增强已关闭，已清理增强发布的账号"
-            : multi ? `原生 SSO 已回读确认 ${result.published}/${result.selected} 个账号` : "已恢复原生单账号登录并清理多账号记录" };
+            : multi ? `原生 SSO 已回读确认 ${result.published}/${result.selected} 个账号`
+              : selected.length ? "已同步原生单账号登录并清理多账号记录" : "已退出全部账号并清理单点登录记录" };
       });
     })().catch(() => {
       this.ssoStatus = { ok: false, detail: !enabled ? "增强账号清理未完成，请检查 EasiAgent 服务，程序将自动重试"
@@ -975,9 +1043,26 @@ class LoginHistory {
     return this.ssoPromise;
   }
 
-  start() {
+  start(initialUser) {
     if (this.timer || (!this.isEnabled() && !this.sso)) return;
     this.stopped = false;
+    if (!this.isAutoLoginEnabled()) {
+      this.sessionResetVersion++;
+      this.revision++;
+    }
+    this.observeSsoMode();
+    const resetCount = this.sessionResetCount;
+    const revision = this.revision;
+    this.enqueue(async () => {
+      await this.prepareSessionState();
+      if (this.isEnabled() && this.isAutoLoginEnabled() && initialUser?.token &&
+          resetCount === this.sessionResetCount && revision === this.revision) {
+        await this.save(initialUser, undefined, "cloud");
+      }
+    }).catch(() => {
+      this.lastError = "初始化登录状态失败，程序将自动重试";
+      console.warn("[HugoAura / LoginHistory] Failed to initialize login state");
+    });
     this.scheduleSsoSync();
     const tick = async () => {
       try {
@@ -1035,7 +1120,10 @@ class LoginHistory {
     return this.enqueue(async () => {
       await this.change((state) => {
         const account = state.accounts.find((entry) => entry.userId === userId);
-        if (account) account.active = false;
+        if (account) {
+          account.active = false;
+          account.activationRevision++;
+        }
         if (state.settings.primaryUserId === userId) {
           state.settings.primaryUserId = "";
           state.settings.groupIndex = 0;
@@ -1091,7 +1179,7 @@ class LoginHistory {
         stage = "save-credentials";
         await this.enqueue(async () => {
           if (!this.isEnabled() || multi !== this.isSsoEnabled() || revision !== this.revision) throw new Error("账号状态已改变，请重试");
-          await this.save(validated, user.token, "quick", signature, user.userId, user.active);
+          await this.save(validated, user.token, "quick", signature, user.userId, user.active, user.activationRevision);
         });
         stage = "apply-login";
         if (!this.isEnabled() || multi !== this.isSsoEnabled() || revision !== this.revision) throw new Error("账号状态已改变，请重试");
@@ -1101,6 +1189,8 @@ class LoginHistory {
           if (!entry || entry.token !== validated.token) throw new Error("历史账号已改变，请刷新列表重试");
           entry.active = true;
           state.settings.nativeUserId = entry.userId;
+          state.settings.primaryUserId = entry.userId;
+          for (const account of state.accounts) account.active = account === entry;
         }));
       });
     } catch (error) {
@@ -1146,6 +1236,7 @@ const getLoginHistory = () => {
       unprotect: (data) => runDpapi(data, false),
       isEnabled: () => isLoginEnhancementEnabled(global.__HUGO_AURA_CONFIG__),
       isSsoEnabled: () => global.__HUGO_AURA_CONFIG__?.auraSettings?.multiAccountSso === true,
+      isAutoLoginEnabled: () => global.__HUGO_AURA_CONFIG__?.auraSettings?.autoLoginOnStartup === true,
       sso: new (require("./easiAgentSso").EasiAgentSso)(),
     });
     let quitting = false;
