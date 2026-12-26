@@ -1,0 +1,268 @@
+/*! liquid-tabbar v2.7.6 | MIT | https://github.com/mailoswang/liquid-tabbar-on-web */
+
+/* ==========================================================================
+   1. 可調整的變數（覆寫 .ltb 上的變數即可）
+   預設是深色外觀；淺色加上 .ltb--light，跟隨系統加上 .ltb--auto
+   ========================================================================== */
+.ltb {
+  /* 顏色 */
+  --ltb-ink: #fff;                       /* 圖示與文字 */
+  --ltb-accent: #ff3d47;                 /* 膠囊蓋到的圖示顏色 */
+  --ltb-focus: var(--ltb-accent);        /* 鍵盤聚焦外框 */
+  --ltb-ind: rgba(0, 0, 0, .55);         /* 平常的膠囊底色 */
+  --ltb-lift-ring: rgba(255, 255, 255, .32);
+  --ltb-lift-edge: rgba(0, 0, 0, .45);
+  --ltb-lift-shadow: rgba(0, 0, 0, .4);
+
+  /* 玻璃底板 */
+  --ltb-bg: linear-gradient(180deg, rgba(255, 255, 255, .13), rgba(255, 255, 255, .03) 45%, rgba(179, 179, 179, .07)), rgba(86, 86, 90, .55);
+  --ltb-blur: blur(2px) saturate(1.5);
+  --ltb-rim: inset 0 0 0 1px rgba(255, 255, 255, .14), inset 0 0 4px rgba(255, 255, 255, .12), inset 0 0 14px rgba(255, 255, 255, .06);
+  --ltb-shadow: none;                     /* 底板投影（預設不要；要的話自己設） */
+  --ltb-ring: linear-gradient(180deg, rgba(255, 255, 255, .45), rgba(255, 255, 255, .16) 35%, rgba(255, 255, 255, .12) 65%, rgba(255, 255, 255, .26));
+
+  /* 尺寸與位置 */
+  --ltb-width: min(calc(100% - 42px), 380px);
+  --ltb-height: 62px;
+  --ltb-pad-x: 10px;
+  --ltb-pad-y: 4px;
+  --ltb-bottom: max(8px, calc(env(safe-area-inset-bottom, 0px) - 13px));
+  --ltb-z: 30;
+  --ltb-icon: 28px;
+  --ltb-gap: 4px;
+  --ltb-font-size: 11px;
+  --ltb-font-weight: 600;
+  --ltb-pill-pad: 12px;      /* 膠囊比一格寬多少 */
+  --ltb-side-gap: 10px;      /* 左邊圓形按鈕與分頁列的間距 */
+  --ltb-min-scale: .84;      /* 捲動縮小時整組的大小 */
+}
+
+.ltb.ltb--light {
+  --ltb-ink: #141414;
+  --ltb-accent: #e50914;
+  --ltb-ind: rgba(0, 0, 0, .07);
+  --ltb-lift-ring: rgba(255, 255, 255, .7);
+  --ltb-lift-edge: rgba(0, 0, 0, .14);
+  --ltb-lift-shadow: rgba(0, 0, 0, .18);
+  --ltb-bg: linear-gradient(180deg, rgba(255, 255, 255, .4), rgba(255, 255, 255, .1) 45%, rgba(179, 179, 179, .16)), rgba(255, 255, 255, .42);
+  --ltb-rim: inset 0 0 0 1px rgba(255, 255, 255, .55), inset 0 0 4px rgba(255, 255, 255, .45), inset 0 0 14px rgba(255, 255, 255, .2);
+  --ltb-shadow: none;
+}
+
+@media (prefers-color-scheme: light) {
+  .ltb.ltb--auto {
+    --ltb-ink: #141414;
+    --ltb-accent: #e50914;
+    --ltb-ind: rgba(0, 0, 0, .07);
+    --ltb-lift-ring: rgba(255, 255, 255, .7);
+    --ltb-lift-edge: rgba(0, 0, 0, .14);
+    --ltb-lift-shadow: rgba(0, 0, 0, .18);
+    --ltb-bg: linear-gradient(180deg, rgba(255, 255, 255, .4), rgba(255, 255, 255, .1) 45%, rgba(179, 179, 179, .16)), rgba(255, 255, 255, .42);
+    --ltb-rim: inset 0 0 0 1px rgba(255, 255, 255, .55), inset 0 0 4px rgba(255, 255, 255, .45), inset 0 0 14px rgba(255, 255, 255, .2);
+    --ltb-shadow: none;
+  }
+}
+
+/* ==========================================================================
+   2. 底板
+   JS 每幀寫入：--ltb-pl / --ltb-pt / --ltb-pw / --ltb-ph（膠囊位置與大小，px）
+               --ltb-g（浮起成玻璃的程度 0–1）、scale（整條微微放大）
+   ========================================================================== */
+.ltb, .ltb * { box-sizing: border-box }
+
+.ltb {
+  /* 置中用右緣定位（右緣 = 視窗中央 + 整組寬度的一半），不用 translate: -50%：
+     部分 iOS Safari 在寬度變化時不會每幀重算 -50%，圓鈕出現／收起時整組會先偏一邊再跳回 */
+  position: fixed; right: calc(50% - var(--ltb-width) / 2); bottom: var(--ltb-bottom); z-index: var(--ltb-z);
+  /* 有左邊圓鈕時分頁列從左邊讓出「圓鈕直徑 + 間距」（右緣不動）：--ltb-sp（0–1，圓鈕出現的程度）由 JS 每幀寫入 */
+  --ltb-sx: calc((var(--ltb-height) + var(--ltb-side-gap)) * var(--ltb-sp, 0));
+  width: calc(var(--ltb-gw, var(--ltb-width)) - var(--ltb-sx)); height: var(--ltb-height); padding: var(--ltb-pad-y) var(--ltb-pad-x);
+  display: grid; grid-template-columns: repeat(var(--ltb-n, 4), 1fr); isolation: isolate;
+  border: 0; border-radius: 999px;
+  box-shadow: var(--ltb-shadow);
+  touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+  will-change: scale, transform;
+}
+/* 縮小（捲動時）：整組等比例縮小，底部與水平中央不動。不改 transform-origin（按住時的放大要以中央為準），
+   改用平移補回：縮放後往下移 (1 - s) × 高度 / 2；有左邊圓鈕時再往左補，讓整組（含圓鈕）的中央不動 */
+.ltb.ltb-min {
+  --ltb-ms: var(--ltb-min-scale);
+  --ltb-mo: calc(var(--ltb-sx) / 2);
+  transform: translate(calc(-1 * var(--ltb-mo) * (1 - var(--ltb-ms))), calc(var(--ltb-height) * (1 - var(--ltb-ms)) / 2)) scale(var(--ltb-ms));
+}
+
+/* 底板的玻璃（底色、模糊、亮邊）放在獨立一層：浮起時在膠囊的位置挖空（程度跟著 --ltb-g），
+   膠囊範圍內改由 .ltb-bar 畫縮小後的底板。
+   圓角用 clip-path 裁、不用 border-radius：border-radius 圓角最外圈的反鋸齒像素不受遮罩影響，
+   膠囊停在兩端時會在玻璃裡漏出一條細弧線。邊緣光與外圈亮線交給 ::after / ::before 畫圓角 */
+.ltb-bg {
+  position: absolute; inset: 0; z-index: -2; pointer-events: none;
+  clip-path: inset(0 round 999px);
+  background: var(--ltb-bg);
+  -webkit-backdrop-filter: var(--ltb-blur); backdrop-filter: var(--ltb-blur);
+  --ltb-h: rgb(0 0 0 / var(--ltb-g, 0));
+  --ltb-r: calc(var(--ltb-ph, 0px) / 2);
+  -webkit-mask-image: linear-gradient(#000 0 0), linear-gradient(var(--ltb-h) 0 0),
+    radial-gradient(circle calc(var(--ltb-r) + var(--ltb-xl, 0px)) at 100% 50%, var(--ltb-h) 98%, transparent),
+    radial-gradient(circle calc(var(--ltb-r) + var(--ltb-xr, 0px)) at 0 50%, var(--ltb-h) 98%, transparent);
+  mask-image: linear-gradient(#000 0 0), linear-gradient(var(--ltb-h) 0 0),
+    radial-gradient(circle calc(var(--ltb-r) + var(--ltb-xl, 0px)) at 100% 50%, var(--ltb-h) 98%, transparent),
+    radial-gradient(circle calc(var(--ltb-r) + var(--ltb-xr, 0px)) at 0 50%, var(--ltb-h) 98%, transparent);
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  -webkit-mask-size: 100% 100%, calc(var(--ltb-pw, 0px) - var(--ltb-ph, 0px) + 1px) var(--ltb-ph, 0px),
+    calc(var(--ltb-r) + var(--ltb-xl, 0px)) var(--ltb-ph, 0px), calc(var(--ltb-r) + var(--ltb-xr, 0px)) var(--ltb-ph, 0px);
+  mask-size: 100% 100%, calc(var(--ltb-pw, 0px) - var(--ltb-ph, 0px) + 1px) var(--ltb-ph, 0px),
+    calc(var(--ltb-r) + var(--ltb-xl, 0px)) var(--ltb-ph, 0px), calc(var(--ltb-r) + var(--ltb-xr, 0px)) var(--ltb-ph, 0px);
+  -webkit-mask-position: 0 0, calc(var(--ltb-pl, 0px) + var(--ltb-r) - .5px) var(--ltb-pt, 0px), calc(var(--ltb-pl, 0px) - var(--ltb-xl, 0px)) var(--ltb-pt, 0px), calc(var(--ltb-pl, 0px) + var(--ltb-pw, 0px) - var(--ltb-r)) var(--ltb-pt, 0px);
+  mask-position: 0 0, calc(var(--ltb-pl, 0px) + var(--ltb-r) - .5px) var(--ltb-pt, 0px), calc(var(--ltb-pl, 0px) - var(--ltb-xl, 0px)) var(--ltb-pt, 0px), calc(var(--ltb-pl, 0px) + var(--ltb-pw, 0px) - var(--ltb-r)) var(--ltb-pt, 0px);
+  -webkit-mask-composite: source-out, source-over, source-over;
+  mask-composite: subtract, add, add;
+}
+.ltb-bg::after {
+  content: ""; position: absolute; inset: 0; border-radius: 999px; pointer-events: none;
+  box-shadow: var(--ltb-rim);
+}
+.ltb-bg::before {
+  content: ""; position: absolute; inset: 0; border-radius: 999px; pointer-events: none;
+  padding: 1px; background: var(--ltb-ring);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude;
+}
+
+/* ==========================================================================
+   3. 膠囊：平常的深色膠囊（.ltb-ind）與浮起的玻璃（.ltb-lens）疊在同一位置，
+   依 --ltb-g 交叉淡入淡出
+   ========================================================================== */
+.ltb-ind, .ltb-lens, .ltb-clip, .ltb-lblur {
+  position: absolute; left: var(--ltb-pl, 0px); top: var(--ltb-pt, 0px);
+  width: var(--ltb-pw, 0px); height: var(--ltb-ph, 0px);
+  border-radius: 999px; pointer-events: none;
+}
+.ltb-ind {
+  z-index: -1; background-color: var(--ltb-ind);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06), 0 1px 3px rgba(0, 0, 0, .08);
+  opacity: calc(1 - var(--ltb-g, 0));
+}
+.ltb-lens {
+  z-index: -1; overflow: hidden;
+  box-shadow: 0 0 0 .5px var(--ltb-lift-edge), 0 8px 22px var(--ltb-lift-shadow), 0 2px 6px rgba(0, 0, 0, .18);
+  opacity: var(--ltb-g, 0);
+}
+/* 玻璃本身是透明的，只有外框與亮邊；放在 ::after 才會蓋在玻璃裡的底板上面 */
+.ltb-lens::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--ltb-lift-ring), inset 1.5px 2px 0 -.5px rgba(255, 255, 255, .9), inset -1px -1.5px 0 -.5px rgba(255, 255, 255, .4),
+    inset 0 0 14px rgba(255, 255, 255, .14);
+}
+/* 透鏡：玻璃裡的底板。JS 依膠囊位置算出輪廓（中段縮小、兩端以 S 形接回外面的底板），
+   用 clip-path 裁出底色；亮邊由 .ltb-edge（SVG）沿同一條輪廓描線 */
+/* 玻璃裡縮小底板的模糊：.ltb-lens 有淡入淡出的 opacity，裡面的 backdrop-filter 只會模糊玻璃自己的內容，
+   所以模糊另外放在玻璃外這一層（同樣的位置與圓角裁切，沒有 opacity），用同一條輪廓裁出形狀 */
+.ltb-lblur { z-index: -2; overflow: hidden }
+.ltb-blur {
+  -webkit-backdrop-filter: var(--ltb-blur); backdrop-filter: var(--ltb-blur);
+  opacity: var(--ltb-g, 0);
+}
+.ltb-bar, .ltb-edge, .ltb-blur {
+  position: absolute; left: calc(-1 * var(--ltb-pl, 0px)); top: calc(-1 * var(--ltb-pt, 0px));
+  width: var(--ltb-dw, 0px); height: var(--ltb-height);
+}
+.ltb-bar { background: var(--ltb-bg) }
+.ltb-edge { overflow: visible; fill: none; stroke-width: 1 }
+.ltb-noind .ltb-ind, .ltb-noind .ltb-lens, .ltb-noind .ltb-clip, .ltb-noind .ltb-lblur { opacity: 0 }
+
+/* ==========================================================================
+   4. 按鈕與「膠囊蓋到哪裡就變色」
+   原色圖示用遮罩挖掉膠囊形狀；膠囊裡放變色複本，浮起時以膠囊中心放大
+   ========================================================================== */
+.ltb-item {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--ltb-gap);
+  min-width: 0; border: 0; padding: 0; background: transparent; border-radius: 999px; cursor: pointer;
+  font: inherit; font-size: var(--ltb-font-size); font-weight: var(--ltb-font-weight); color: var(--ltb-ink);
+  -webkit-tap-highlight-color: transparent;
+}
+.ltb-item:focus-visible { outline: 2px solid var(--ltb-focus); outline-offset: 4px }
+/* 遮罩也會把元素自己的焦點外框遮掉：鍵盤聚焦的那格暫時不遮（原本的圖示和膠囊裡的變色複本位置重疊，不會重影） */
+.ltb:not(.ltb-noind) .ltb-item:focus-visible { -webkit-mask-image: none; mask-image: none }
+.ltb-ic { width: var(--ltb-icon); height: var(--ltb-icon); flex: none }
+.ltb-item span, .ltb-copy i { font-style: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100% }
+
+.ltb:not(.ltb-noind) .ltb-item {
+  --ltb-a0: calc(var(--ltb-pl) - var(--ltb-pad-x) - var(--ltb-j, 0) * var(--ltb-sw, 0px));
+  --ltb-mt: calc(var(--ltb-pt) - var(--ltb-pad-y));
+  -webkit-mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0), radial-gradient(closest-side, #000 96%, transparent), radial-gradient(closest-side, #000 96%, transparent);
+  mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0), radial-gradient(closest-side, #000 96%, transparent), radial-gradient(closest-side, #000 96%, transparent);
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  -webkit-mask-size: 100% 100%, calc(var(--ltb-pw) - var(--ltb-ph)) var(--ltb-ph), var(--ltb-ph) var(--ltb-ph), var(--ltb-ph) var(--ltb-ph);
+  mask-size: 100% 100%, calc(var(--ltb-pw) - var(--ltb-ph)) var(--ltb-ph), var(--ltb-ph) var(--ltb-ph), var(--ltb-ph) var(--ltb-ph);
+  -webkit-mask-position: 0 0, calc(var(--ltb-a0) + var(--ltb-ph) / 2) var(--ltb-mt), var(--ltb-a0) var(--ltb-mt), calc(var(--ltb-a0) + var(--ltb-pw) - var(--ltb-ph)) var(--ltb-mt);
+  mask-position: 0 0, calc(var(--ltb-a0) + var(--ltb-ph) / 2) var(--ltb-mt), var(--ltb-a0) var(--ltb-mt), calc(var(--ltb-a0) + var(--ltb-pw) - var(--ltb-ph)) var(--ltb-mt);
+  -webkit-mask-composite: source-out, source-over, source-over;
+  mask-composite: subtract, add, add;
+}
+
+.ltb-clip { z-index: 2; overflow: hidden }
+.ltb-copy {
+  position: absolute; left: calc(-1 * var(--ltb-pl)); top: calc(-1 * var(--ltb-pt));
+  width: var(--ltb-dw, 0px); height: var(--ltb-height); padding: var(--ltb-pad-y) var(--ltb-pad-x);
+  display: grid; grid-template-columns: repeat(var(--ltb-n, 4), 1fr);
+  transform-origin: var(--ltb-cx, 0px) 50%;
+  scale: var(--ltb-m, 1);
+}
+.ltb-copy > b {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--ltb-gap); min-width: 0;
+  font-size: var(--ltb-font-size); font-weight: var(--ltb-font-weight); color: var(--ltb-accent);
+}
+
+/* ==========================================================================
+   左邊的圓形按鈕（side）：和底板同一組玻璃。按住分頁列時整條會放大，
+   圓鈕用 --ltb-isx / --ltb-isy 以分頁列中心反向縮放，維持原本的大小與位置
+   ========================================================================== */
+/* 圓鈕以分頁列的右緣定位（--ltb-gw：整組寬度，JS 依 --ltb-width 換算）：
+   分頁列寬度動畫時右緣不動，圓鈕也就一直待在最終位置，不會跟著分頁列左緣跑 */
+.ltb-side {
+  position: absolute; top: 0; left: calc(100% - var(--ltb-gw, calc(100% + var(--ltb-height) + var(--ltb-side-gap))));
+  width: var(--ltb-height); height: var(--ltb-height);
+  border: 0; padding: 0; margin: 0; background: none; font: inherit; color: var(--ltb-ink); cursor: pointer;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+  transform-origin: calc(var(--ltb-gw, calc(var(--ltb-dw, 0px) + var(--ltb-height) + var(--ltb-side-gap))) - var(--ltb-dw, 0px) / 2) 50%;
+  scale: var(--ltb-isx, 1) var(--ltb-isy, 1);
+  visibility: hidden; pointer-events: none;
+}
+.ltb-side-vis .ltb-side { visibility: visible }
+.ltb-has-side .ltb-side { pointer-events: auto }
+.ltb-side-in {
+  position: absolute; inset: 0; display: grid; place-items: center; border-radius: 50%;
+  background: var(--ltb-bg);
+  -webkit-backdrop-filter: var(--ltb-blur); backdrop-filter: var(--ltb-blur);
+  box-shadow: var(--ltb-rim), var(--ltb-shadow);
+  /* 彈出／淡出跟著 --ltb-sp（JS 的彈簧，會略過衝 → 小小的彈跳）；按壓的放大另外用 scale */
+  opacity: clamp(0, var(--ltb-sp, 0), 1);
+  transform: scale(calc(.6 + .4 * var(--ltb-sp, 0)));
+}
+.ltb-side-in::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  padding: 1px; background: var(--ltb-ring);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude;
+}
+/* 按下（輕按或長按）：和膠囊一樣浮起放大，加上浮起時的外框與陰影；放開後帶一點回彈縮回 */
+.ltb-has-side .ltb-side.ltb-side-down .ltb-side-in {
+  scale: 1.22;
+  box-shadow: var(--ltb-rim), 0 0 0 .5px var(--ltb-lift-edge), 0 8px 22px var(--ltb-lift-shadow), 0 2px 6px rgba(0, 0, 0, .18);
+}
+/* 動態效果只在使用者沒有要求減少動態時才加上（捲動縮小、圓鈕按壓；圓鈕出現／收起由 JS 的彈簧驅動） */
+@media (prefers-reduced-motion: no-preference) {
+  .ltb { transition: transform .42s cubic-bezier(.3, 1.25, .5, 1) }
+  .ltb-side-in { transition: scale .42s cubic-bezier(.3, 1.5, .5, 1), box-shadow .3s ease }
+  .ltb-has-side .ltb-side.ltb-side-down .ltb-side-in { transition: scale .16s cubic-bezier(.2, .9, .3, 1.1), box-shadow .16s ease }
+}
+.ltb-side:focus-visible { outline: 0 }
+.ltb-side:focus-visible .ltb-side-in { outline: 2px solid var(--ltb-focus); outline-offset: 4px }
+
+/* ==========================================================================
+   5. 無障礙
+   ========================================================================== */
+@media (prefers-reduced-transparency: reduce) {
+  .ltb-bg, .ltb-blur, .ltb-side-in { -webkit-backdrop-filter: none; backdrop-filter: none }
+}

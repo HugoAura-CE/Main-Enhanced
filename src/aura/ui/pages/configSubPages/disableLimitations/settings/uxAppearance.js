@@ -325,7 +325,7 @@ const uxAndAppearanceSettings = [
   },
   {
     id: 4,
-    categoryName: "锁屏背景",
+    categoryName: "锁屏样式",
     child: [
       {
         index: 0,
@@ -404,6 +404,23 @@ const uxAndAppearanceSettings = [
             "appearance/customScreenLockBg"
           ].backgroundPath = newVal;
           return { valid: true };
+        },
+      },
+      {
+        index: 2,
+        id: "liquidUnlockDock",
+        type: "switch",
+        name: "液态玻璃解锁 Dock 栏",
+        description: "使用 LiquidTabbar 显示锁屏底部的解锁方式，支持点击与按住拖动切换",
+        restart: true,
+        reload: false,
+        associateVal: [],
+        auraIf: () => true,
+        defaultValue: false,
+        valueGetter: () => global.__HUGO_AURA_CONFIG__.auraSettings.liquidUnlockDock === true,
+        callbackFn: (newVal) => {
+          if (typeof newVal !== "boolean") return;
+          global.__HUGO_AURA_CONFIG__.auraSettings.liquidUnlockDock = newVal;
         },
       },
     ],

@@ -1,0 +1,60 @@
+.aura-liquid-unlock {
+  position: relative;
+  background: transparent !important;
+}
+
+/* 保留原选择区的布局尺寸，供 React 测量当前选项位置。 */
+.aura-liquid-unlock > [class*="authentication__select-box__"] {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.aura-liquid-unlock > .aura-unlock-dock {
+  --ltb-width: 100%;
+  --ltb-height: 56px;
+  --ltb-font-size: 18px;
+  --ltb-font-weight: 500;
+  --ltb-ink: rgb(245 249 253 / 88%);
+  --ltb-accent: #a8e7ff;
+  --ltb-focus: #7cd5ff;
+  --ltb-bg: linear-gradient(165deg, rgb(255 255 255 / 14%), rgb(240 248 255 / 3%) 48%, rgb(190 220 240 / 8%)), rgb(20 32 42 / 16%);
+  --ltb-blur: blur(9px) saturate(1.35);
+  --ltb-ring: linear-gradient(155deg, rgb(255 255 255 / 42%), rgb(255 255 255 / 8%) 44%, rgb(220 239 255 / 22%));
+  --ltb-ind: rgb(21 151 245 / 54%);
+  --ltb-lift-ring: rgb(193 234 255 / 55%);
+  --ltb-lift-edge: rgb(96 194 255 / 32%);
+  --ltb-lift-shadow: rgb(4 29 52 / 18%);
+  --ltb-shadow: 0 6px 20px rgb(8 16 24 / 14%), inset 0 1px 0 rgb(255 255 255 / 10%);
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  font-family: inherit;
+  letter-spacing: 0.02em;
+  -webkit-font-smoothing: antialiased;
+}
+
+.aura-unlock-dock .ltb-ind {
+  background-image: linear-gradient(165deg, rgb(111 216 255 / 44%), rgb(28 167 255 / 20%) 52%, rgb(9 112 232 / 25%));
+  box-shadow: inset 0 1px 0 rgb(226 249 255 / 56%),
+    inset 0 -1px 0 rgb(116 202 255 / 20%),
+    inset 0 0 0 1px rgb(176 229 255 / 28%),
+    0 3px 10px rgb(0 89 164 / 18%);
+}
+
+.aura-unlock-dock .ltb-lens {
+  background: linear-gradient(160deg, rgb(112 217 255 / 14%), rgb(21 151 245 / 22%));
+}
+
+.aura-unlock-dock .ltb-lens::after {
+  box-shadow: inset 0 0 0 1px var(--ltb-lift-ring),
+    inset 1px 1px 0 rgb(237 251 255 / 62%),
+    inset -1px -1px 0 rgb(150 213 255 / 24%),
+    inset 0 0 12px rgb(151 220 255 / 12%);
+}
+
+.aura-unlock-dock .ltb-item,
+.aura-unlock-dock .ltb-copy > b {
+  line-height: 1.35;
+  text-shadow: 0 1px 3px rgb(12 22 32 / 16%);
+}

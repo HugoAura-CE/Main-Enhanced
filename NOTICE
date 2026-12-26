@@ -52,3 +52,11 @@ This project is a derivative work based on HugoAura.
 贡献者 / Contributors
 ---------------------
 https://github.com/HugoAura-CE/Main-Enhanced/graphs/contributors
+
+
+第三方组件 / Third-party components
+---------------------------------
+liquid-tabbar v2.7.6, Copyright (c) 2026 王受宇, MIT License.
+Source: https://github.com/mailoswang/liquid-tabbar-on-web
+Vendored commit: 5d71511119e4417ad9495607a509da333d5777dd
+Files and full license: src/aura/ui/vendor/liquid-tabbar/
