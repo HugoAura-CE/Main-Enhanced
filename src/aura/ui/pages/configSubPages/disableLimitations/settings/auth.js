@@ -647,15 +647,12 @@ const authSettings = [
         type: "switch",
         name: "禁止管家更新",
         description:
-          "拦截集控下发的升级状态与升级触发请求, 并压制前端的「有新版本」状态, 希沃管家将不会升级到新版本",
+          "拦截管家收到的集控升级消息和界面发出的升级请求，并将界面状态显示为「已是最新」。独立运行的易更新服务可能仍会更新管家。",
         restart: false,
         reload: false,
         tip: true,
         tipTitle:
-          "三层拦截: 1) 集控下发的升级状态/反馈消息 (模块 394 处理器级) 2) 数据总线层状态压制 —— 即使消息漏过, 也会把 UPGRADE_STATUS 改写成「已是最新」, 前端不会再显示升级入口 3) 前端升级触发请求 upgradeLastVersion (网络层兜底)",
-        warning: true,
-        warningContent:
-          "管家版本将停留在当前版本, 请确认该版本满足学校集控对管家最低版本的要求",
+          "拦截两条集控 WebSocket 连接上的 /serviceUpgrade/ 消息，以及管家界面的 upgradeLastVersion 请求。被拦截的云端消息可在「偏好设置 → 指令审计」查看。",
         associateVal: null,
         auraIf: () => true,
         defaultValue: false,
@@ -665,36 +662,6 @@ const authSettings = [
         callbackFn: (newVal) => {
           if (typeof newVal !== "boolean") return;
           global.__HUGO_AURA_CONFIG__.auraSettings.disableUpdate = newVal;
-          global.__HUGO_AURA_CONFIG__.networkRewrite.disableAppUpdate.enabled =
-            newVal;
-        },
-      },
-      {
-        index: 1,
-        id: "cloudUpdateIntercept",
-        type: "switch",
-        name: "云端更新指令全面拦截",
-        description:
-          "在云端指令到达执行模块前, 实时捕获并拦截所有更新指令, 记录指令内容/时间/来源到审计日志 (可在「偏好设置 - 指令审计」中查看)",
-        restart: false,
-        reload: false,
-        tip: true,
-        tipTitle:
-          "拦截点: SeewoProxyHTTP 与 proxyWebsocketHost 两条 WS 连接的总入口。启用后所有云端更新指令 (含升级状态/反馈/固件升级) 均被拦截, 并写入 logs/cloudCommandAudit.log。审计页默认同时采集远程控制/病毒服务/语音/绑定等其余 WS 通道的指令, 未知指令会以「未识别」高亮",
-        warning: true,
-        warningContent:
-          "拦截发生在指令分发前, 可阻止更新类指令到达执行模块。审计日志位于 HugoAura 数据目录 logs/cloudCommandAudit.log",
-        associateVal: null,
-        auraIf: () => true,
-        defaultValue: false,
-        valueGetter: () => {
-          return global.__HUGO_AURA_CONFIG__.auraSettings.cloudUpdateIntercept
-            .enabled;
-        },
-        callbackFn: (newVal) => {
-          if (typeof newVal !== "boolean") return;
-          global.__HUGO_AURA_CONFIG__.auraSettings.cloudUpdateIntercept.enabled =
-            newVal;
         },
       },
     ],

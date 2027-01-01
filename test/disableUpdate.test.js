@@ -17,6 +17,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const disableUpdate = require("../src/aura/mainProcess/hooks/disableUpdate");
+const NetworkHook = require("../src/aura/init/rendererHook/networkHook");
 
 /** 与真实模块 2 同构的共享数据总线 */
 const makeFakeDataBus = () => {
@@ -82,13 +83,12 @@ const makeCentral = (bus, handler) => {
   return central;
 };
 
-const setConfig = ({ disableUpdate: du = false, cloudIntercept = false } = {}) => {
+const setConfig = ({ disableUpdate: du = false } = {}) => {
   // @ts-ignore 钩子通过 global.__HUGO_AURA_CONFIG_MGR__.loadConfig() 读配置
   global.__HUGO_AURA_CONFIG_MGR__ = {
     loadConfig: () => ({
       auraSettings: {
         disableUpdate: du,
-        cloudUpdateIntercept: { enabled: cloudIntercept },
       },
     }),
   };
@@ -151,26 +151,29 @@ test("处理器级: 吞掉升级状态/反馈, 其它消息原样透传", () => 
   assert.equal(handler.calls.length, 1, "其它消息必须透传");
 });
 
-test("仅打开「云端更新指令全面拦截」时, 数据总线兜底同样生效", () => {
+test("已安装的处理器和数据总线随合并后的开关即时生效", () => {
   const { bus, published } = makeFakeDataBus();
   const handler = new FakeUpgradeHandler();
-  setConfig({ cloudIntercept: true });
+  setConfig();
 
   disableUpdate.hookFunc(makeCentral(bus, handler));
+  setConfig({ disableUpdate: true });
 
   bus.share("UPGRADE_STATUS", { ...UPGRADE_PAYLOAD });
   assert.equal(
     published[published.length - 1].value.status,
     0,
-    "只开云端拦截时也必须压制状态"
+    "打开开关后必须压制状态"
   );
 
-  // 处理器级这层只认 disableUpdate, 因此消息照常透传 (由 WS 层负责)
+  handler.onMessage({ url: "/serviceUpgrade/status", data: {} });
+  assert.equal(handler.calls.length, 0);
+  setConfig();
   handler.onMessage({ url: "/serviceUpgrade/status", data: {} });
   assert.equal(handler.calls.length, 1);
 });
 
-test("两个开关都关时: 不改写也不拦截", () => {
+test("禁止管家更新关闭时，升级状态与消息原样传递", () => {
   const { bus, published } = makeFakeDataBus();
   const handler = new FakeUpgradeHandler();
   setConfig({});
@@ -182,6 +185,37 @@ test("两个开关都关时: 不改写也不拦截", () => {
 
   handler.onMessage({ url: "/serviceUpgrade/status", data: {} });
   assert.equal(handler.calls.length, 1);
+});
+
+test("同一会话的升级 HTTP 请求随开关即时拦截和放行", (t) => {
+  const previousConfig = global.__HUGO_AURA_CONFIG__;
+  t.after(() => { global.__HUGO_AURA_CONFIG__ = previousConfig; });
+  const config = { auraSettings: { disableUpdate: false }, networkRewrite: {} };
+  global.__HUGO_AURA_CONFIG__ = config;
+
+  let onRequest;
+  const session = {
+    webRequest: {
+      onBeforeRequest(_filter, handler) { onRequest = handler; },
+      onHeadersReceived() {},
+    },
+  };
+  new NetworkHook().installHook(session, config);
+  const request = {
+    url: "https://example.test/api/v1/serviceUpgrade/upgradeLastVersion",
+    method: "POST",
+  };
+  let response;
+  const sendRequest = () => onRequest(request, result => { response = result; });
+
+  sendRequest();
+  assert.deepEqual(response, {});
+  config.auraSettings.disableUpdate = true;
+  sendRequest();
+  assert.ok(response.redirectURL);
+  config.auraSettings.disableUpdate = false;
+  sendRequest();
+  assert.deepEqual(response, {});
 });
 
 test("安装时清掉钩子生效前已共享出去的『有更新』状态", () => {

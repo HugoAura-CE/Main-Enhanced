@@ -34,6 +34,7 @@ function harness(values = {}, child = childProcess, platform = process.platform)
     console: { error: (...args) => console.error(...args), warn() {}, log() {}, debug() {} },
     require(name) {
       if (name === "./registryManager") return Registry;
+      if (name === "./importConfig") return require("../src/aura/init/shared/importConfig");
       if (name === "child_process") return child;
       if (name === "../../utils/dpapi") {
         const dpapiContext = { ...context, module: { exports: {} } };

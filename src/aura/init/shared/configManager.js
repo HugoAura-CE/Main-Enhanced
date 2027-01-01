@@ -6,6 +6,7 @@ const os = require("os");
 const crypto = require("crypto");
 
 const RegistryManagerClass = require("./registryManager");
+const { migrateUpdateSettings } = require("./importConfig");
 const registryManager = new RegistryManagerClass();
 
 // Constants
@@ -265,6 +266,7 @@ class ConfigManager {
             return this.getDefaultConfig(); // should be changed, too
           }
 
+          migrateUpdateSettings(config);
           const stampAfter = this.getEncConfigStamp();
           if (stamp !== null && stamp === stampAfter) {
             this.decConfigCache = { stamp, config: JSON.parse(JSON.stringify(config)) };
@@ -277,7 +279,7 @@ class ConfigManager {
           return this.getDefaultConfig();
         }
       } else {
-        config = JSON.parse(fs.readFileSync(this.configPath, "utf8"));
+        config = migrateUpdateSettings(JSON.parse(fs.readFileSync(this.configPath, "utf8")));
       }
       // console.log("[HugoAura / Config] Successfully loaded config:", config);
       if (this.isConfigReadFailed) this.isConfigReadFailed = false;
@@ -292,7 +294,7 @@ class ConfigManager {
           console.warn(
             "[HugoAura / Config] Recovered config from backup (.bak)."
           );
-          return bakConfig;
+          return migrateUpdateSettings(bakConfig);
         }
       } catch (bakErr) {
         console.error(

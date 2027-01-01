@@ -29,6 +29,21 @@ test("导入旧配置时移除未合并功能的设置", () => {
   assert.equal(Object.hasOwn(config.auraSettings, "plugins"), false);
 });
 
+test("导入旧更新设置时迁移拦截开关，清理旧规则并保留默认关闭", () => {
+  for (const [legacy, enabled] of [
+    [{ auraSettings: { disableUpdate: true } }, true],
+    [{ auraSettings: { cloudUpdateIntercept: { enabled: true, mode: "block" } } }, true],
+    [{ networkRewrite: { disableAppUpdate: { enabled: true } } }, true],
+    [{ auraSettings: { cloudUpdateIntercept: { enabled: true, mode: "log" } } }, false],
+    [{}, false],
+  ]) {
+    const config = normalizeImportedConfig(legacy);
+    assert.equal(config.auraSettings.disableUpdate, enabled);
+    assert.equal(config.auraSettings.cloudUpdateIntercept, undefined);
+    assert.equal(config.networkRewrite.disableAppUpdate, undefined);
+  }
+});
+
 test("preload imports once and only updates the live config after disk success", async () => {
   const live = normalizeImportedConfig({ devTools: false });
   const imported = normalizeImportedConfig({ devTools: true });

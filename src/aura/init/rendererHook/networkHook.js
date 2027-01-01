@@ -6,7 +6,11 @@ class NetworkHook {
   ruleCache = new Map();
 
   loadRewriteRules(config) {
-    const networkConfig = config.networkRewrite || {};
+    // 升级请求规则始终注册，由规则本身读取当前开关状态。
+    const networkConfig = {
+      ...config.networkRewrite,
+      disableAppUpdate: { enabled: true },
+    };
     const rules = [];
 
     Object.entries(networkConfig).forEach(([rulePath, ruleConfig]) => {

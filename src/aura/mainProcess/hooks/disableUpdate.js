@@ -23,8 +23,7 @@
  *   被拦、第二次漏过。前端的 hasUpdate 只由 DataBus 里的 UPGRADE_STATUS 决定,
  *   所以在 DataBus 层改写状态是唯一与通道、时序都无关的兜底: 无论消息从哪条
  *   通道、什么时机漏进来, 前端拿到的永远是"已是最新"。
- *   开关语义: disableUpdate 或 cloudUpdateIntercept.enabled 任一打开即生效
- *   (两者都表达"不要更新"的意愿), 且运行时读取, 改开关无需重装钩子。
+ *   两层均在运行时读取 disableUpdate，改开关无需重装钩子。
  *
  * 版本容错: 模块号 (394 / 2) 为构建相关的快路径; 失配时按工厂源码特征扫描
  * 重新定位 (394: /serviceUpgrade/status 全包唯一; 2: shareData + publishData)。
@@ -90,18 +89,7 @@ const hookFn = (central) => {
 
   const shouldDisable = () => {
     const config = readConfig();
-    return Boolean(config && config.auraSettings && config.auraSettings.disableUpdate);
-  };
-
-  // 数据总线兜底的开关: 两个开关任一打开都表示"不要更新"
-  const shouldSuppressUpgrade = () => {
-    const config = readConfig();
-    const settings = config && config.auraSettings;
-    if (!settings) return false;
-    return Boolean(
-      settings.disableUpdate ||
-        (settings.cloudUpdateIntercept && settings.cloudUpdateIntercept.enabled)
-    );
+    return config?.auraSettings?.disableUpdate === true;
   };
 
   // 运行时自检: 该模块是否为升级状态分发器 (版本容错)。
@@ -168,7 +156,7 @@ const hookFn = (central) => {
 
     const originalShare = bus.share.bind(bus);
     bus.share = (typeName, value, windowKey) => {
-      if (shouldSuppressUpgrade()) {
+      if (shouldDisable()) {
         if (typeName === UPGRADE_STATUS_KEY) {
           const sanitized = sanitizeUpgradeStatus(value);
           console.log(

@@ -7,7 +7,7 @@
  * (窥屏 /liveclient、设备信息 1001、锁屏 1211…), 这正是"审计里看不到云端到底发了
  * 什么"的直接原因。现在 url / messageType / 陌生内容 都要能记录。
  *
- * 同时覆盖: 动作语义 (blocked / captured / logged)、一条指令只写一条记录、
+ * 同时覆盖: 动作语义 (blocked / logged)、一条指令只写一条记录、
  * 拦截仍会吞掉指令、心跳空消息不记录、以及既有纯函数 cleanExpiredEntries。
  */
 
@@ -43,14 +43,13 @@ const setConfig = ({
   auditEnabled = true,
   retentionDays = 7,
   interceptEnabled = true,
-  mode = "block",
 } = {}) => {
   // @ts-ignore 钩子通过 global.__HUGO_AURA_CONFIG_MGR__.loadConfig() 读配置
   global.__HUGO_AURA_CONFIG_MGR__ = {
     loadConfig: () => ({
       auraSettings: {
         cloudCommandAudit: { enabled: auditEnabled, retentionDays },
-        cloudUpdateIntercept: { enabled: interceptEnabled, mode, extraBlockUrls: [] },
+        disableUpdate: interceptEnabled,
       },
     }),
   };
@@ -191,22 +190,25 @@ test("心跳/空消息不记录", () => {
   assert.equal(h.records().length, 0);
 });
 
-test("block 模式: 命中更新规则只写一条 blocked 记录, 并吞掉指令", () => {
-  const h = makeHarness({ auditEnabled: true, mode: "block" });
+test("开启禁止管家更新后，两条连接都拦截管家升级消息并各写一条审计记录", () => {
+  const h = makeHarness({ auditEnabled: true });
   h.ws399.onMessage(
     JSON.stringify({ url: "/serviceUpgrade/status", data: { status: 1 } })
   );
+  h.ws390.onMessage(JSON.stringify({ url: "/serviceUpgrade/feedback" }));
 
   const records = h.records();
-  assert.equal(records.length, 1, "旧实现会同时写 logged + blocked 两条");
-  assert.equal(records[0].action, "blocked");
-  assert.equal(records[0].blocked, true);
-  assert.equal(records[0].intercepted, true);
+  assert.deepEqual(records.map(({ channelId, action }) => [channelId, action]), [
+    [399, "blocked"],
+    [390, "blocked"],
+  ]);
+  assert.ok(records.every(record => record.blocked && record.intercepted));
   assert.deepEqual(h.ws399.messages, [], "被拦截的指令不应到达原始 onMessage");
+  assert.deepEqual(h.ws390.messages, []);
 });
 
-test("block 模式: 非更新指令放行, 全量记录开启时写 logged", () => {
-  const h = makeHarness({ auditEnabled: true, mode: "block" });
+test("禁止管家更新开启时，其他指令放行并保留全量记录", () => {
+  const h = makeHarness({ auditEnabled: true });
   h.ws399.onMessage(JSON.stringify({ url: "/password/authMode", data: { mode: 0 } }));
 
   const records = h.records();
@@ -216,8 +218,8 @@ test("block 模式: 非更新指令放行, 全量记录开启时写 logged", () 
   assert.equal(h.ws399.messages.length, 1, "非更新指令必须透传");
 });
 
-test("审计关闭 + block 模式: 非更新指令不记录, 拦截指令仍留痕", () => {
-  const h = makeHarness({ auditEnabled: false, mode: "block" });
+test("审计关闭时，拦截的管家升级消息仍留痕", () => {
+  const h = makeHarness({ auditEnabled: false });
 
   h.ws399.onMessage(JSON.stringify({ url: "/password/authMode", data: {} }));
   assert.equal(h.records().length, 0, "审计关闭时非高危指令不该写日志");
@@ -228,15 +230,15 @@ test("审计关闭 + block 模式: 非更新指令不记录, 拦截指令仍留�
   assert.equal(records[0].action, "blocked");
 });
 
-test("log 模式: 写 captured 且不吞指令 (审计关闭时也保留留痕)", () => {
-  const h = makeHarness({ auditEnabled: false, mode: "log" });
-  h.ws399.onMessage(JSON.stringify({ url: "/serviceUpgrade/status", data: {} }));
+test("固件升级消息通过两条连接正常分发", () => {
+  const h = makeHarness({ auditEnabled: true });
+  const message = { url: "/firmwareUpgrade" };
+  h.ws399.onMessage(JSON.stringify(message));
+  h.ws390.onMessage(JSON.stringify(message));
 
-  const records = h.records();
-  assert.equal(records.length, 1);
-  assert.equal(records[0].action, "captured");
-  assert.equal(records[0].intercepted, false);
-  assert.equal(h.ws399.messages.length, 1, "log 模式不得拦截");
+  assert.deepEqual(h.records().map(record => record.action), ["logged", "logged"]);
+  assert.deepEqual(h.ws399.messages, [message]);
+  assert.deepEqual(h.ws390.messages, [message]);
 });
 
 test("功能未启用: 只做全量记录, 不拦截", () => {

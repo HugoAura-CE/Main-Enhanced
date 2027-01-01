@@ -35,9 +35,6 @@
     "disableBehaviorAudit": {
       "enabled": true
     },
-    "disableAppUpdate": {
-      "enabled": false
-    },
     "appearance/switchUsbInsertPromptBtn": {
       "enabled": false,
       "mode": "switch"
@@ -92,11 +89,6 @@
     "multiAccountSso": false,
     "autoLoginOnStartup": false,
     "disableUpdate": false,
-    "cloudUpdateIntercept": {
-      "enabled": false,
-      "mode": "block",
-      "extraBlockUrls": []
-    },
     "screenPeekDetector": {
       "enabled": false,
       "logPeekEvents": true,

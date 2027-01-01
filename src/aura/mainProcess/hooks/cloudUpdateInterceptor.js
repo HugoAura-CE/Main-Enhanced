@@ -1,7 +1,7 @@
 // @ts-check
 
 /**
- * 云端更新指令全面拦截 + 审计日志 (Cloud Update Command Interceptor)
+ * 管家升级消息拦截与云端指令审计
  *
  * 原理: 希沃管家通过两条 WebSocket 连接接收云端下发指令:
  *   - 模块 399 (SeewoProxyHTTP WS 客户端): 收到原始 JSON 后解析,
@@ -26,7 +26,7 @@
  *   - 无 url 但有 messageType     -> key = "messageType:<值>"
  *   - 两者都无但带 data/traceId   -> key = "(unidentified)" (便于事后排查陌生指令)
  *   - 什么都没有 (心跳/空消息)    -> 不记录
- * 每条指令只写一条记录 (旧实现 mode=log 时会同时写 logged + captured 两条)。
+ * 每条指令只写一条审计记录。
  * 新增字段: messageType / key / traceId / channelId / intercepted / blocked,
  * 均为"只加不改", 旧日志文件仍可正常解析。
  *
@@ -40,12 +40,6 @@
 const { withRetry, installWsInterceptor } = require("./retryHook");
 const auditWriter = require("./auditWriter");
 const { performance } = require("perf_hooks");
-
-// 更新指令默认拦截规则 (url 关键字/前缀匹配)
-const DEFAULT_BLOCK_RULES = [
-  "/serviceUpgrade/", // 集控升级状态/反馈/触发
-  "/firmwareUpgrade", // 固件升级
-];
 
 // 备选判别字段: 部分 WS 通道不用 url / messageType, 而用这些字段标识指令类型。
 // 不认它们就会"消息明明收到了, 审计里却是空白"。
@@ -163,22 +157,8 @@ const hookFn = (central) => {
     }
   };
 
-  const getInterceptConfig = () => {
-    const config = readConfig();
-    const cfg =
-      config && config.auraSettings && config.auraSettings.cloudUpdateIntercept;
-    if (!cfg || !cfg.enabled) return null;
-    return {
-      mode: cfg.mode === "log" ? "log" : "block",
-      blockRules: Array.isArray(cfg.extraBlockUrls)
-        ? DEFAULT_BLOCK_RULES.concat(cfg.extraBlockUrls.filter((s) => typeof s === "string" && s.length > 0))
-        : DEFAULT_BLOCK_RULES,
-    };
-  };
-
   // 全量记录云端指令配置: auraSettings.cloudCommandAudit
-  const getAuditConfig = () => {
-    const config = readConfig();
+  const getAuditConfig = (config) => {
     const auditCfg =
       config && config.auraSettings && config.auraSettings.cloudCommandAudit;
     return {
@@ -188,11 +168,6 @@ const hookFn = (central) => {
           ? auditCfg.retentionDays
           : 7,
     };
-  };
-
-  const isBlockedUrl = (url, rules) => {
-    if (typeof url !== "string" || url.length === 0) return false;
-    return rules.some((rule) => url.includes(rule));
   };
 
   // 审计日志: <auraDir>/logs/cloudCommandAudit.log
@@ -236,25 +211,14 @@ const hookFn = (central) => {
   const makeHandler = (label, getSource, channelId) => (parsed) => {
     // 处理耗时: 拦截链自身开销 (亚毫秒级), 顺带证明拦截几乎零成本
     const startedAt = performance.now();
-    const cfg = getInterceptConfig();
+    const config = readConfig();
     const source = getSource();
     const ts = new Date().toISOString();
     const key = commandKeyOf(parsed);
-    // 只有 block 模式才会真正吞掉指令; log 模式仅记录 (命中规则也不算 blocked)
-    const blocked = Boolean(
-      cfg && cfg.mode === "block" && isBlockedUrl(parsed && parsed.url, cfg.blockRules)
-    );
-
-    // 一条指令只写一条记录 (旧实现 mode=log 时会写 logged + captured 两条)。
-    // 动作取值与审计页既有语义对齐:
-    //   blocked  -> "blocked"   (UI 的"已拦截"统计依赖它)
-    //   log 模式 -> "captured"
-    //   其余     -> "logged"    (全量记录)
-    const auditCfg = getAuditConfig();
-    let action = null;
-    if (blocked) action = "blocked";
-    else if (cfg && cfg.mode === "log") action = "captured";
-    else if (auditCfg.enabled) action = "logged";
+    const blocked = config?.auraSettings?.disableUpdate === true &&
+      typeof parsed?.url === "string" && parsed.url.startsWith("/serviceUpgrade/");
+    const auditCfg = getAuditConfig(config);
+    const action = blocked ? "blocked" : auditCfg.enabled ? "logged" : null;
 
     if (action && key) {
       const record = {
@@ -270,19 +234,12 @@ const hookFn = (central) => {
       pushAuditEvent(record);
     }
 
-    // 功能未启用: 完全透传
-    if (!cfg) return false;
-
-    // block 模式: 拦截更新指令
     if (blocked) {
       console.log(
         `[HugoAura / CloudInterceptor] Blocked cloud command: ${key} from ${source}`
       );
-      return true; // 吞掉指令, 不向下分发
     }
-
-    // 非更新指令: 直接放行
-    return false;
+    return blocked;
   };
 
   /**

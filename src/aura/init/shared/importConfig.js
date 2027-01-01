@@ -30,6 +30,19 @@ function merge(defaultValue, value) {
   return copyJson(value);
 }
 
+function migrateUpdateSettings(config, previous = config) {
+  const cloud = previous?.auraSettings?.cloudUpdateIntercept;
+  const request = previous?.networkRewrite?.disableAppUpdate;
+  const cloudWasBlocking = cloud?.enabled === true && cloud.mode !== "log";
+  if (request?.enabled === true || cloudWasBlocking) {
+    if (!isObject(config.auraSettings)) config.auraSettings = {};
+    config.auraSettings.disableUpdate = true;
+  }
+  if (isObject(config?.auraSettings)) delete config.auraSettings.cloudUpdateIntercept;
+  if (isObject(config?.networkRewrite)) delete config.networkRewrite.disableAppUpdate;
+  return config;
+}
+
 function normalizeImportedConfig(config) {
   const result = merge(defaults, config);
   const { settingsPasswordEnabled, settingsPasswordWithSalt } = result.auraSettings;
@@ -40,7 +53,7 @@ function normalizeImportedConfig(config) {
          /^pbkdf2:v1:(?:[1-9]\d{5}|1000000):[\w-]{22}:[\w-]{43}$/.test(settingsPasswordWithSalt)))) {
     throw new Error("INVALID_CONFIG_STRUCTURE");
   }
-  return result;
+  return migrateUpdateSettings(result, config);
 }
 
-module.exports = { normalizeImportedConfig };
+module.exports = { normalizeImportedConfig, migrateUpdateSettings };

@@ -10,9 +10,14 @@
   const sliderSelector = '[class*="authentication__slider__"]';
   let mounted = null;
   let frame = null;
+  let pendingSelection = null;
+  let pendingSelectionTimer = null;
 
   const unmount = () => {
     if (!mounted) return;
+    clearTimeout(pendingSelectionTimer);
+    pendingSelectionTimer = null;
+    pendingSelection = null;
     mounted.observer.disconnect();
     mounted.bar.destroy();
     mounted.nav.remove();
@@ -37,7 +42,8 @@
     }));
     const slider = box.querySelector(sliderSelector);
     const left = Number.parseFloat(slider?.style.left);
-    const selected = entries.findIndex((entry) => Math.abs(entry.offsetLeft - left) < 1);
+    const sliderLeft = Number.isFinite(left) ? left : slider?.offsetLeft;
+    const selected = entries.findIndex((entry) => Math.abs(entry.offsetLeft - sliderLeft) < 1);
     const active = selected < 0 ? null : String(selected);
 
     if (!mounted) {
@@ -49,8 +55,16 @@
       let bar;
       // 转发至原控件的点击层，由原组件完成解锁方式切换。
       const choose = (item) => {
-        const entry = box.querySelectorAll(itemSelector)[Number(item.id)];
+        const index = Number(item.id);
+        const entry = box.querySelectorAll(itemSelector)[index];
         if (!entry) return schedule();
+        pendingSelection = index;
+        clearTimeout(pendingSelectionTimer);
+        pendingSelectionTimer = setTimeout(() => {
+          pendingSelection = null;
+          pendingSelectionTimer = null;
+          schedule();
+        }, 900);
         (entry.firstElementChild || entry).click();
       };
       try {
@@ -73,9 +87,21 @@
       return;
     }
 
+    if (pendingSelection !== null) {
+      if (selected === pendingSelection) {
+        pendingSelection = null;
+        clearTimeout(pendingSelectionTimer);
+        pendingSelectionTimer = null;
+      } else {
+        mounted.bar.setActive(String(pendingSelection));
+        return;
+      }
+    }
+
     const changed = JSON.stringify(items) !== JSON.stringify(mounted.bar.items);
     if (changed) mounted.bar.set({ items, active });
-    else mounted.bar.setActive(active);
+    else if (active !== null && mounted.bar.index !== Number(active)) mounted.bar.setActive(active);
+    else if (active === null && mounted.bar.index !== -1) mounted.bar.setActive(active);
   };
 
   const schedule = () => {

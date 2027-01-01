@@ -517,7 +517,11 @@
           this._g = { id: e.pointerId, x0: x, moved: false, k: slotAt(x) };
           try { el.setPointerCapture(e.pointerId); } catch (_) {}
           this._s.down = true; this._s.drag = false;
-          this._go(this._center(this._g.k));      // 一按下就浮起並滑向按住的那格
+          // 触屏按下时先保留当前位置，抬起后再开始换页动画。
+          // 鼠标仍在按下阶段浮起，拖动超过阈值后继续跟手。
+          if (e.pointerType !== "touch" && e.pointerType !== "pen") {
+            this._go(this._center(this._g.k));
+          }
         }),
         on(el, "pointermove", e => {
           const g = this._g;

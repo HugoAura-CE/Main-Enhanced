@@ -332,7 +332,7 @@ const uxAndAppearanceSettings = [
         id: "customScreenLockBg",
         type: "switch",
         name: "自定义锁屏背景",
-        description: "启用后, 使用自定义图片作为屏幕锁背景",
+        description: "本地壁纸支持 JPG、JPEG、PNG、GIF、WebP、BMP。",
         restart: true,
         reload: false,
         associateVal: [
@@ -357,7 +357,7 @@ const uxAndAppearanceSettings = [
         id: "customScreenLockBgPath",
         type: "input",
         name: "背景图片路径或链接",
-        description: "支持 http(s) 链接或本地图片文件路径",
+        description: "可填写本地图片文件路径或 HTTP(S) 图片直链。链接中的图片格式取决于管家内置浏览器的解码支持。",
         restart: true,
         reload: false,
         associateVal: [
